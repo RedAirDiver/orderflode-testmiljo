@@ -27,7 +27,8 @@ if (AUTH_USER && AUTH_PASS) {
   });
 }
 
-app.use('/api', createApiRouter(db));
+const dist = path.join(ROOT, 'client/dist');
+app.use('/api', createApiRouter(db, { clientBuilt: () => fs.existsSync(path.join(dist, 'index.html')) }));
 
 // Exempelfiler för knappen "Prova med exempelfiler"
 app.use('/samples', express.static(path.join(ROOT, 'samples'), { index: false }));
@@ -38,7 +39,6 @@ app.get('/api/samples', (_req, res) => {
 });
 
 // Produktion: servera den byggda React-appen
-const dist = path.join(ROOT, 'client/dist');
 if (fs.existsSync(dist)) {
   app.use(express.static(dist, { index: false, maxAge: '1h' }));
   app.get(/^\/(?!api\/).*/, (_req, res) => res.sendFile(path.join(dist, 'index.html')));
