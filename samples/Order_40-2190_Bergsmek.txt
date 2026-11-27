@@ -1,0 +1,16 @@
+Hej!
+
+Vi vill beställa enligt nedan.
+
+Ordernummer: 40-2190
+Kund: Bergsmek AB
+Orderdatum: 2026-11-26
+Leveransdatum: 2026-11-20
+Referens: Anna Berg
+
+IP-10432   Svetsad konsol S355          6 st   1 250,00
+IP-22815   Laserskuren bottenplatta 8 mm  12 st   480,00
+IP-15508   Gängad distans M12          100 st   22,40
+
+Med vänlig hälsning
+Anna Berg, Bergsmek AB

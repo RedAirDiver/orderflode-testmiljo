@@ -1,0 +1,30 @@
+# Alternativ B: Hostinger VPS. Körs manuellt (Actions → Deploy till Hostinger VPS → Run workflow)
+# eller automatiskt efter push till main om du avkommenterar "push".
+# Kräver secrets: VPS_HOST, VPS_USER, VPS_SSH_KEY och (valfritt) VPS_APP_DIR.
+name: Deploy till Hostinger VPS
+
+on:
+  workflow_dispatch:
+  # push:
+  #   branches: [main]
+
+concurrency: deploy-vps
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Uppdatera och starta om på servern
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          script: |
+            set -e
+            cd ${{ secrets.VPS_APP_DIR || '~/orderflode' }}
+            git pull --ff-only
+            npm ci
+            npm run build
+            pm2 restart orderflode || pm2 start server/src/index.js --name orderflode
+            pm2 save

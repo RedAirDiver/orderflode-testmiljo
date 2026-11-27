@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Orders>
+  <Order>
+    <OrderNumber>40-2186</OrderNumber>
+    <OrderDate>2026-11-19</OrderDate>
+    <DeliveryDate>2026-12-02</DeliveryDate>
+    <Currency>SEK</Currency>
+    <Customer>
+      <Number>10512</Number>
+      <Name>Lindö Verkstad AB</Name>
+    </Customer>
+    <Lines>
+      <Line><ItemNo>IP-41260</ItemNo><Description>Fräst lagerhus</Description><Quantity>18</Quantity><UnitPrice>1120.00</UnitPrice></Line>
+      <Line><ItemNo>IP-10432</ItemNo><Description>Svetsad konsol, S355</Description><Quantity>30</Quantity><UnitPrice>1250.00</UnitPrice></Line>
+      <Line><ItemNo>IP-70801</ItemNo><Description>Distansrör 40 mm</Description><Quantity>200</Quantity><UnitPrice>18.75</UnitPrice></Line>
+    </Lines>
+  </Order>
+</Orders>
