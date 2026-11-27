@@ -29,7 +29,28 @@ export const api = {
   },
   importText: (payload) => request('/imports/text', { method: 'POST', json: payload }),
   reset: () => request('/reset', { method: 'POST' }),
+  forecasts: () => request('/forecasts'),
+  forecast: (id) => request(`/forecasts/${id}`),
+  forecastSummary: (group = 'month') => request(`/forecasts/summary?group=${group}`),
+  updateForecast: (id, patch) => request(`/forecasts/${id}`, { method: 'PATCH', json: patch }),
+  deleteForecast: (id) => request(`/forecasts/${id}`, { method: 'DELETE' }),
 };
+
+export const FC_STATUS = {
+  parsed: { label: 'Tolkad', cls: 'st-parsed' },
+  deviation: { label: 'Avvikelse', cls: 'st-deviation' },
+  approved: { label: 'Godkänd', cls: 'st-confirmed' },
+  replaced: { label: 'Ersatt', cls: 'st-rejected' },
+};
+
+const MONTH_SHORT = ['jan', 'feb', 'mar', 'apr', 'maj', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
+/** "2027-03" → "mar 27", "2027-W05" → "v5 27" */
+export function fmtPeriod(p) {
+  const w = p.match(/^(\d{4})-W(\d{2})$/);
+  if (w) return `v${Number(w[2])} ${w[1].slice(2)}`;
+  const [y, m] = p.split('-');
+  return `${MONTH_SHORT[Number(m) - 1]} ${y.slice(2)}`;
+}
 
 export const STATUS = {
   received: { label: 'Mottagen', hint: 'väntar på tolkning', color: '#c0d8e4' },

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, fmtDate, fmtNum, fmtSize, go } from '../lib.js';
+import { SeverityBadge } from '../components/Shared.jsx';
 import { Dropzone } from '../components/Shared.jsx';
 import { IconFile, IconX } from '../components/Icons.jsx';
 import { summary } from './Overview.jsx';
@@ -22,18 +23,19 @@ export default function ImportPage({ queue, notify, refresh }) {
   const [loadingSamples, setLoadingSamples] = useState(false);
 
   useEffect(() => {
-    api.orders({ limit: 1000 }).then((os) => setCustomers([...new Set(os.map((o) => o.customer).filter(Boolean))].sort())).catch(() => {});
+    Promise.all([api.orders({ limit: 1000 }).catch(() => []), api.forecasts().catch(() => [])])
+      .then(([os, fs]) => setCustomers([...new Set([...os, ...fs].map((o) => o.customer).filter(Boolean))].sort()));
   }, []);
 
   // Välj senast klara fil automatiskt
   useEffect(() => {
-    const last = [...items].reverse().find((i) => i.result?.orders?.length);
+    const last = [...items].reverse().find((i) => i.result?.orders?.length || i.result?.forecasts?.length);
     if (last && (!selected || !items.some((i) => i.id === selected.itemId))) setSelected({ itemId: last.id, index: 0 });
   }, [items]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const totals = useMemo(() => {
     const finished = items.filter((i) => ['done', 'stopped', 'error'].includes(i.state));
-    const orders = items.flatMap((i) => i.result?.orders ?? []);
+    const orders = items.flatMap((i) => [...(i.result?.orders ?? []), ...(i.result?.forecasts ?? [])]);
     return {
       total: items.length,
       finished: finished.length,
@@ -42,7 +44,7 @@ export default function ImportPage({ queue, notify, refresh }) {
       running: items.filter((i) => i.state === 'running').length,
       queued: items.filter((i) => i.state === 'queued').length,
       lines: orders.reduce((n, o) => n + o.lines.length, 0),
-      warnings: orders.reduce((n, o) => n + o.warnings.length, 0),
+      warnings: orders.reduce((n, o) => n + o.warnings.filter((w) => w.severity !== 'low').length, 0),
     };
   }, [items]);
 
@@ -70,7 +72,7 @@ export default function ImportPage({ queue, notify, refresh }) {
   }
 
   const sel = items.find((i) => i.id === selected?.itemId);
-  const order = sel?.result?.orders?.[selected.index];
+  const order = sel?.result?.orders?.[selected.index] ?? sel?.result?.forecasts?.[selected.index];
 
   return (
     <>
@@ -78,7 +80,7 @@ export default function ImportPage({ queue, notify, refresh }) {
         <div>
           <a className="back" href="#/oversikt">← Översikt</a>
           <h1>Filimport och tolkning</h1>
-          <p>Släpp orderfiler i valfritt format eller klistra in text. Varje fil läses, tolkas till orderrader och kontrolleras innan den blir en order.</p>
+          <p>Släpp ordrar eller kundprognoser i valfritt format, eller klistra in text. Prognoser (leveransplaner) känns igen automatiskt, sammanställs under Prognoser och jämförs med kundens förra prognos.</p>
         </div>
         <button className="btn" onClick={trySamples} disabled={loadingSamples}>{loadingSamples ? 'Hämtar…' : 'Prova med exempelfiler'}</button>
       </div>
@@ -126,11 +128,16 @@ export default function ImportPage({ queue, notify, refresh }) {
           </div>
 
           <div className="options">
-            <label className="field">Kund
-              <select value={options.customer} onChange={(e) => setOptions({ ...options, customer: e.target.value })}>
-                <option value="">Identifiera automatiskt</option>
-                {customers.map((c) => <option key={c} value={c}>{c}</option>)}
+            <label className="field">Dokumenttyp
+              <select value={options.kind} onChange={(e) => setOptions({ ...options, kind: e.target.value })}>
+                <option value="auto">Identifiera automatiskt</option>
+                <option value="forecast">Prognos / leveransplan</option>
+                <option value="order">Order</option>
               </select>
+            </label>
+            <label className="field">Kund
+              <input list="customer-list" value={options.customer} onChange={(e) => setOptions({ ...options, customer: e.target.value })} placeholder="Identifiera automatiskt" />
+              <datalist id="customer-list">{customers.map((c) => <option key={c} value={c} />)}</datalist>
             </label>
             <label className="field">Tolkningsmall
               <select value={options.format} onChange={(e) => setOptions({ ...options, format: e.target.value })}>
@@ -197,7 +204,7 @@ export default function ImportPage({ queue, notify, refresh }) {
             <div className="progress"><span style={{ width: `${totals.total ? (totals.finished / totals.total) * 100 : 0}%` }} /></div>
             <div className="mini-stats">
               <div className="mini-stat"><div className="l">Filer klara</div><div className="v">{totals.done} / {totals.total}</div></div>
-              <div className="mini-stat"><div className="l">Orderrader</div><div className="v">{totals.lines}</div></div>
+              <div className="mini-stat"><div className="l">Rader</div><div className="v">{fmtNum(totals.lines)}</div></div>
               <div className="mini-stat"><div className="l">Avvikelser</div><div className={`v ${totals.warnings ? 'danger' : ''}`}>{totals.warnings}</div></div>
               <div className="mini-stat"><div className="l">Kunde inte tolkas</div><div className="v">{totals.failed}</div></div>
             </div>
@@ -215,6 +222,7 @@ function ResultPanel({ item, index, order, onIndex, queue, notify, refresh }) {
   if (!item || !order) {
     return <div className="card"><div className="card-head"><h2>Tolkat resultat</h2></div><div className="empty">Välj ”Visa resultat” på en fil i kön.</div></div>;
   }
+  if (item.result.kind === 'forecast') return <ForecastResult item={item} index={index} forecast={order} onIndex={onIndex} />;
   const orders = item.result.orders;
 
   async function createOrder() {
@@ -273,6 +281,67 @@ function ResultPanel({ item, index, order, onIndex, queue, notify, refresh }) {
         {order.id
           ? <button className="btn" onClick={() => go(`/ordrar/${order.id}`)}>{order.warnings.length ? 'Granska avvikelser' : 'Öppna order'}</button>
           : <button className="btn" disabled title="Torrkörning – ordern är inte sparad">Granska avvikelser</button>}
+      </div>
+    </div>
+  );
+}
+
+const RANK = { high: 0, medium: 1, low: 2 };
+
+function ForecastResult({ item, index, forecast: f, onIndex }) {
+  const list = item.result.forecasts;
+  // Gruppera rader per artikel för förhandsvisning
+  const arts = [];
+  for (const l of f.lines) {
+    const last = arts.at(-1);
+    if (last && last.sku === l.sku && last.site === l.site) last.rows.push(l);
+    else arts.push({ sku: l.sku, site: l.site, description: l.description, unit: l.unit, rows: [l] });
+  }
+  return (
+    <div className="card">
+      <div className="card-head" style={{ marginBottom: 4 }}><h2>Tolkad prognos</h2></div>
+      <div className="muted" style={{ fontSize: 12 }}>{item.name}</div>
+      {list.length > 1 && (
+        <div className="filter-chips" style={{ marginTop: 10 }}>
+          {list.map((x, i) => <button key={i} className={i === index ? 'on' : ''} onClick={() => onIndex(i)}>{x.customer ?? `Prognos ${i + 1}`}</button>)}
+        </div>
+      )}
+      <div className="result-tags">
+        <span className="tag">Kund: {f.customer ?? 'okänd'}</span>
+        {f.customerNumber && <span className="tag">Kundnr: {f.customerNumber}</span>}
+        {f.supplierNumber && <span className="tag">Vårt lev.nr: {f.supplierNumber}</span>}
+        <span className="tag">Prognosdatum: {fmtDate(f.forecastDate, { year: true })}</span>
+        <span className="tag">{fmtNum(f.totals.articles)} artiklar · {fmtNum(f.totals.rows)} rader</span>
+        <span className="tag">{fmtDate(f.totals.from)} – {fmtDate(f.totals.to, { year: true })}</span>
+      </div>
+      {f.warnings.length > 0 && (
+        <div className="dev-list" style={{ marginTop: 12 }}>
+          {[...f.warnings].sort((a, b) => RANK[a.severity] - RANK[b.severity]).map((w, i) => (
+            <div className="dev-item" key={i} style={{ gridTemplateColumns: '54px 1fr' }}><SeverityBadge severity={w.severity} /><div style={{ fontSize: 12 }}>{w.message}</div></div>
+          ))}
+        </div>
+      )}
+      <div className="result-lines" style={{ maxHeight: 420, overflow: 'auto' }}>
+        {arts.slice(0, 60).map((a, i) => {
+          const flags = [...new Set(a.rows.flatMap((r) => r.flags))];
+          return (
+            <div className="fc-result-art" key={i}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                <div><strong>{a.sku}</strong> {a.description && <span className="muted">{a.description}</span>}{a.site && <div className="muted" style={{ fontSize: 11 }}>{a.site}</div>}</div>
+                <strong style={{ whiteSpace: 'nowrap' }}>{fmtNum(a.rows.reduce((n, r) => n + (r.quantity ?? 0), 0))} {a.unit.toLowerCase()}</strong>
+              </div>
+              <div className="rows">{a.rows.slice(0, 8).map((r) => `${fmtDate(r.date)}: ${fmtNum(r.quantity)}`).join(' · ')}{a.rows.length > 8 ? ` · +${a.rows.length - 8} till` : ''}</div>
+              {flags.length > 0 && <div style={{ marginTop: 4 }}>{flags.slice(0, 4).map((fl) => <span key={fl} className="badge flag-bad" style={{ marginRight: 4 }}>{fl}</span>)}</div>}
+            </div>
+          );
+        })}
+        {arts.length > 60 && <div className="muted" style={{ fontSize: 12, paddingTop: 8 }}>+ {arts.length - 60} artiklar till</div>}
+      </div>
+      <div className="button-row">
+        {f.id
+          ? <button className="btn btn-primary" onClick={() => go(`/prognoser/${f.id}`)}>Granska prognos</button>
+          : <button className="btn btn-primary" disabled title="Torrkörning – prognosen är inte sparad">Granska prognos</button>}
+        <button className="btn" onClick={() => go('/prognoser')}>Sammanställning</button>
       </div>
     </div>
   );

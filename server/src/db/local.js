@@ -18,6 +18,8 @@ async function load() {
   } catch {
     cache = { imports: [], orders: [], lines: [] };
   }
+  cache.forecasts ??= [];
+  cache.forecastLines ??= [];
   return cache;
 }
 
@@ -33,6 +35,19 @@ function persist() {
 
 const now = () => new Date().toISOString();
 const withLineCount = (db) => (o) => ({ ...o, lineCount: db.lines.filter((l) => l.orderId === o.id).length });
+
+const FC_HEAD = ['customerKey', 'customer', 'customerNumber', 'supplierNumber', 'planNumber', 'forecastDate', 'status', 'warnings', 'totals', 'sites', 'fingerprint', 'previousId', 'source', 'fileName'];
+
+function insertForecast(db, f, importId) {
+  const row = { id: randomUUID(), importId, createdAt: now() };
+  for (const k of FC_HEAD) row[k] = f[k] ?? null;
+  db.forecasts.push(row);
+  for (const l of f.lines ?? []) {
+    const { change, ...line } = l;
+    db.forecastLines.push({ ...line, id: randomUUID(), forecastId: row.id });
+  }
+  return row;
+}
 
 function insertOrder(db, order, importId) {
   const { lines = [], ...head } = order;
@@ -61,16 +76,19 @@ export const localDb = {
       failedStep: result.failedStep,
       message: result.message,
       steps: result.steps,
+      kind: result.kind ?? 'order',
+      forecastCount: result.forecasts?.length ?? 0,
       orderCount: result.orders.length,
-      lineCount: result.orders.reduce((n, o) => n + o.lines.length, 0),
-      warningCount: result.orders.reduce((n, o) => n + o.warnings.length, 0),
+      lineCount: [...result.orders, ...(result.forecasts ?? [])].reduce((n, o) => n + o.lines.length, 0),
+      warningCount: [...result.orders, ...(result.forecasts ?? [])].reduce((n, o) => n + o.warnings.length, 0),
       rawPreview: result.rawPreview,
       createdAt: now(),
     };
     db.imports.push(imp);
     const orders = saveOrders ? result.orders.map((o) => insertOrder(db, o, imp.id)) : [];
+    const forecasts = saveOrders ? (result.forecasts ?? []).map((f) => insertForecast(db, f, imp.id)) : [];
     await persist();
-    return { import: imp, orderIds: orders.map((o) => o.id) };
+    return { import: imp, orderIds: orders.map((o) => o.id), forecastIds: forecasts.map((f) => f.id) };
   },
 
   async listImports({ limit = 50 } = {}) {
@@ -129,8 +147,46 @@ export const localDb = {
     return new Set(db.orders.filter((o) => wanted.has(o.orderNumber)).map((o) => o.orderNumber));
   },
 
+  // ---- prognoser
+  async listForecasts({ customerKey } = {}) {
+    const db = await load();
+    return db.forecasts
+      .filter((f) => !customerKey || f.customerKey === customerKey)
+      .sort((a, b) => (b.forecastDate ?? '').localeCompare(a.forecastDate ?? '') || b.createdAt.localeCompare(a.createdAt));
+  },
+
+  async forecastLines(ids) {
+    const db = await load();
+    const want = new Set(ids);
+    return db.forecastLines.filter((l) => want.has(l.forecastId)).sort((a, b) => a.lineNo - b.lineNo);
+  },
+
+  async getForecast(id) {
+    const db = await load();
+    const f = db.forecasts.find((x) => x.id === id);
+    return f ? { ...f, lines: await this.forecastLines([id]) } : null;
+  },
+
+  async updateForecast(id, patch) {
+    const db = await load();
+    const f = db.forecasts.find((x) => x.id === id);
+    if (!f) return null;
+    Object.assign(f, patch);
+    await persist();
+    return this.getForecast(id);
+  },
+
+  async deleteForecast(id) {
+    const db = await load();
+    const before = db.forecasts.length;
+    db.forecasts = db.forecasts.filter((f) => f.id !== id);
+    db.forecastLines = db.forecastLines.filter((l) => l.forecastId !== id);
+    await persist();
+    return db.forecasts.length < before;
+  },
+
   async reset() {
-    cache = { imports: [], orders: [], lines: [] };
+    cache = { imports: [], orders: [], lines: [], forecasts: [], forecastLines: [] };
     await persist();
   },
 };

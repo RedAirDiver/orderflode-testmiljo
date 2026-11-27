@@ -8,7 +8,7 @@ let seq = 0;
 
 export function useImportQueue({ onImported } = {}) {
   const [items, setItems] = useState([]);
-  const [options, setOptions] = useState({ customer: '', format: 'auto', mode: 'review' });
+  const [options, setOptions] = useState({ customer: '', format: 'auto', mode: 'review', kind: 'auto' });
   const busy = useRef(false);
 
   const patch = (id, p) => setItems((list) => list.map((it) => (it.id === id ? { ...it, ...(typeof p === 'function' ? p(it) : p) } : it)));
@@ -50,10 +50,10 @@ export function useImportQueue({ onImported } = {}) {
       patch(next.id, { steps: Object.fromEntries(STEPS.map((s, k) => [s, k < i ? 'ok' : k === i ? 'running' : 'pending'])) });
     }, 280);
 
-    const { customer, format, mode } = next.options;
+    const { customer, format, mode, kind } = next.options;
     const call = next.kind === 'file'
-      ? api.importFile(next.file, { customer, format: format === 'auto' ? '' : format, mode })
-      : api.importText({ content: next.content, name: next.name, format, customer, mode });
+      ? api.importFile(next.file, { customer, format: format === 'auto' ? '' : format, mode, kind })
+      : api.importText({ content: next.content, name: next.name, format, customer, mode, kind });
 
     call
       .then((res) => {

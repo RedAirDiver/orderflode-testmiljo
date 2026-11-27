@@ -6,3 +6,6 @@ server/data/
 !.env.example
 .DS_Store
 *.log
+
+# Riktiga kundfiler – får aldrig hamna i det publika repot
+kundfiler/

@@ -128,7 +128,7 @@ h1, h2, h3 { margin: 0; }
 }
 .field textarea { height: auto; min-height: 200px; padding: 10px; font: 12px/1.5 ui-monospace, 'SF Mono', Menlo, monospace; resize: vertical; }
 .field select:focus, .field input:focus, .field textarea:focus, .search:focus-within { outline: 2px solid var(--brand-200); border-color: var(--brand-400); }
-.options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.options { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
 
 /* ---------- Badges ---------- */
 .badge { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 5px; font-size: 11px; font-weight: 700; white-space: nowrap; }
@@ -303,3 +303,25 @@ pre.raw { background: var(--surface-2); border-radius: 8px; padding: 12px; font-
   .queue-item .q-actions { grid-column: 2; }
   .file-icon { width: 40px; height: 40px; }
 }
+
+/* ---------- Prognoser ---------- */
+.fc-toolbar { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin-bottom: 12px; }
+.fc-toolbar .search { width: 280px; }
+.fc-select select { height: 36px; min-width: 220px; }
+.check { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--ink-2); cursor: pointer; }
+.fc-matrix { max-height: 640px; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.fc-matrix table { font-size: 12px; }
+.fc-matrix th { position: sticky; top: 0; background: var(--surface); z-index: 2; }
+.fc-matrix td { padding: 7px 10px; white-space: nowrap; }
+.fc-matrix .sticky { position: sticky; left: 0; background: var(--surface); z-index: 1; min-width: 190px; max-width: 240px; box-shadow: 1px 0 0 var(--line); }
+.fc-matrix th.sticky { z-index: 3; }
+.fc-matrix .fc-sum td { background: var(--brand-50); position: sticky; top: 33px; z-index: 1; }
+.fc-matrix .fc-sum td.sticky { z-index: 2; }
+.fc-zero { color: var(--line-strong); }
+.fc-desc { font-size: 11px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flag-info { background: var(--brand-100); color: var(--brand-600); }
+td.pos { color: var(--brand); font-weight: 600; }
+td.neg { color: var(--danger); font-weight: 600; }
+.fc-result-art { padding: 8px 0; border-top: 1px solid var(--line); font-size: 12px; }
+.fc-result-art:first-child { border-top: 0; }
+.fc-result-art .rows { color: var(--muted); font-size: 11px; margin-top: 2px; }

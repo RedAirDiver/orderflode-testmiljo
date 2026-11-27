@@ -3,6 +3,11 @@ import multer from 'multer';
 import { parseFile, parseTextInput, FORMATS } from '../parsers/index.js';
 import { STATUSES } from '../parsers/normalize.js';
 import { buildStats } from '../stats.js';
+import { customerKey, forecastFingerprint, compareWithPrevious, statusFor } from '../parsers/forecast.js';
+import { buildForecastSummary } from '../forecastSummary.js';
+
+const KINDS = ['auto', 'order', 'forecast'];
+const kindOf = (v) => (KINDS.includes(v) ? v : 'auto');
 
 const MAX_MB = Number(process.env.MAX_UPLOAD_MB || 15);
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_MB * 1024 * 1024, files: 20 } });
@@ -39,12 +44,13 @@ export function createApiRouter(db, { clientBuilt = () => false } = {}) {
     const mode = req.body.mode === 'dryrun' ? 'dryrun' : 'review';
     const forceFormat = req.body.format && req.body.format !== 'auto' ? req.body.format : null;
     const customer = req.body.customer?.trim() || null;
+    const kind = kindOf(req.body.kind);
     if (!req.files?.length) return res.status(400).json({ error: 'Inga filer skickades.' });
 
     const results = [];
     for (const file of req.files) {
       const fileName = fixName(file.originalname);
-      const result = await parseFile({ fileName, buffer: file.buffer, forceFormat });
+      const result = await parseFile({ fileName, buffer: file.buffer, forceFormat, kind });
       results.push(await finish(result, { mode, customer }));
     }
     res.status(mode === 'dryrun' ? 200 : 201).json({ mode, results });
@@ -60,12 +66,13 @@ export function createApiRouter(db, { clientBuilt = () => false } = {}) {
     if (!content || !String(content).trim()) return res.status(400).json({ error: 'Ingen text att tolka.' });
     const mode = req.body.mode === 'dryrun' ? 'dryrun' : 'review';
     const customer = req.body.customer?.trim() || null;
-    const result = await parseTextInput({ content, name: name?.trim() || 'Inklistrad text', forceFormat: format });
+    const result = await parseTextInput({ content, name: name?.trim() || 'Inklistrad text', forceFormat: format, kind: kindOf(req.body.kind) });
     res.status(mode === 'dryrun' ? 200 : 201).json({ mode, results: [await finish(result, { mode, customer })] });
   }));
 
   /** Gemensamt efter tolkning: kundval, dubblettkontroll och sparande. */
   async function finish(result, { mode, customer }) {
+    if (result.kind === 'forecast') return finishForecasts(result, { mode, customer });
     if (customer) {
       for (const o of result.orders) {
         if (!o.customer) {
@@ -85,6 +92,79 @@ export function createApiRouter(db, { clientBuilt = () => false } = {}) {
     result.orders.forEach((o, i) => { o.id = saved?.orderIds[i] ?? null; });
     return { ...result, importId: saved?.import.id ?? null, saved: Boolean(saved), rawPreview: undefined };
   }
+
+  /** Prognoser: kund, dubblett och jämförelse mot kundens förra prognos. */
+  async function finishForecasts(result, { mode, customer }) {
+    const all = await db.listForecasts();
+    for (const f of result.forecasts) {
+      f.customerKey = customerKey(f) ?? (customer ? customerKey({ customer }) : null);
+      const history = all.filter((x) => x.customerKey && x.customerKey === f.customerKey);
+      // Kundnamn: från importvalet, annars från tidigare prognoser med samma nyckel
+      const known = customer || (!f.customer ? history.find((x) => x.customer)?.customer : null);
+      if (!f.customer && known) {
+        f.customer = known;
+        f.warnings = f.warnings.filter((w) => !w.message.startsWith('Kund framgår inte') && w.message !== 'Kund kunde inte identifieras');
+      }
+      f.fingerprint = forecastFingerprint(f.lines);
+      const same = history.find((x) => x.fingerprint === f.fingerprint);
+      if (same) f.warnings.push({ severity: 'low', message: `Samma prognos finns redan inläst (${same.fileName}, ${same.source})` });
+
+      // Förra prognosen: senaste med tidigare prognosdatum och annat innehåll
+      const previous = history
+        .filter((x) => x.fingerprint !== f.fingerprint && (!f.forecastDate || !x.forecastDate || x.forecastDate <= f.forecastDate))
+        .sort((a, b) => (b.forecastDate ?? '').localeCompare(a.forecastDate ?? '') || b.createdAt.localeCompare(a.createdAt))[0];
+      if (previous) {
+        const prev = { ...previous, lines: await db.forecastLines([previous.id]) };
+        const cmp = compareWithPrevious(f, prev);
+        f.previousId = previous.id;
+        f.totals = { ...f.totals, comparison: { previousId: previous.id, previousDate: previous.forecastDate, previousFile: previous.fileName, changes: cmp.changes.slice(0, 200), newSkus: cmp.newSkus, goneSkus: cmp.goneSkus } };
+        f.warnings.push(...cmp.warnings);
+      }
+      f.status = statusFor(f.warnings);
+    }
+    const saved = mode === 'dryrun' ? null : await db.saveImport(result, { saveOrders: true });
+    result.forecasts.forEach((f, i) => { f.id = saved?.forecastIds[i] ?? null; });
+    return { ...result, importId: saved?.import.id ?? null, saved: Boolean(saved), rawPreview: undefined };
+  }
+
+  // ---- prognoser
+  r.get('/forecasts', wrap(async (req, res) => {
+    res.json(await db.listForecasts({ customerKey: req.query.customer || undefined }));
+  }));
+
+  r.get('/forecasts/summary', wrap(async (req, res) => {
+    const heads = await db.listForecasts();
+    res.json(await buildForecastSummary(heads, (ids) => db.forecastLines(ids), { group: req.query.group === 'week' ? 'week' : 'month' }));
+  }));
+
+  r.get('/forecasts/:id', wrap(async (req, res) => {
+    const f = await db.getForecast(req.params.id);
+    if (!f) return res.status(404).json({ error: 'Prognosen finns inte.' });
+    res.json(f);
+  }));
+
+  r.patch('/forecasts/:id', express.json(), wrap(async (req, res) => {
+    const allowed = ['status', 'customer'];
+    const patch = Object.fromEntries(Object.entries(req.body ?? {}).filter(([k]) => allowed.includes(k)));
+    if (patch.status && !['parsed', 'deviation', 'approved', 'replaced'].includes(patch.status)) return res.status(400).json({ error: `Okänd status: ${patch.status}` });
+    if (patch.customer !== undefined) {
+      patch.customer = String(patch.customer).trim() || null;
+      const cur = await db.getForecast(req.params.id);
+      if (!cur) return res.status(404).json({ error: 'Prognosen finns inte.' });
+      if (patch.customer) {
+        patch.warnings = cur.warnings.filter((w) => !w.message.startsWith('Kund framgår inte') && w.message !== 'Kund kunde inte identifieras');
+        if (!patch.status && cur.status !== 'approved') patch.status = statusFor(patch.warnings);
+      }
+    }
+    const f = await db.updateForecast(req.params.id, patch);
+    if (!f) return res.status(404).json({ error: 'Prognosen finns inte.' });
+    res.json(f);
+  }));
+
+  r.delete('/forecasts/:id', wrap(async (req, res) => {
+    const ok = await db.deleteForecast(req.params.id);
+    res.status(ok ? 204 : 404).end();
+  }));
 
   r.get('/imports', wrap(async (req, res) => {
     res.json(await db.listImports({ limit: Number(req.query.limit) || 50 }));

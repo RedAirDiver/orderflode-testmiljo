@@ -15,26 +15,102 @@ const T = {
   imports: 'oi_imports',
   orders: 'oi_orders',
   lines: 'oi_order_lines',
+  forecasts: 'oi_forecasts',
+  fcLines: 'oi_forecast_lines',
 };
+
+const forecastToRow = (f, importId) => ({
+  import_id: importId,
+  customer_key: f.customerKey ?? null,
+  customer: f.customer,
+  customer_number: f.customerNumber,
+  supplier_number: f.supplierNumber,
+  plan_number: f.planNumber,
+  forecast_date: f.forecastDate,
+  status: f.status,
+  warnings: f.warnings ?? [],
+  totals: f.totals ?? {},
+  sites: f.sites ?? [],
+  fingerprint: f.fingerprint ?? null,
+  previous_id: f.previousId ?? null,
+  source: f.source,
+  file_name: f.fileName,
+});
+const rowToForecast = (r) => ({
+  id: r.id,
+  importId: r.import_id,
+  customerKey: r.customer_key,
+  customer: r.customer,
+  customerNumber: r.customer_number,
+  supplierNumber: r.supplier_number,
+  planNumber: r.plan_number,
+  forecastDate: r.forecast_date,
+  status: r.status,
+  warnings: r.warnings ?? [],
+  totals: r.totals ?? {},
+  sites: r.sites ?? [],
+  fingerprint: r.fingerprint,
+  previousId: r.previous_id,
+  source: r.source,
+  fileName: r.file_name,
+  createdAt: r.created_at,
+});
+const fcLineToRow = (l, forecastId) => ({
+  forecast_id: forecastId,
+  line_no: l.lineNo,
+  sku: l.sku,
+  supplier_sku: l.supplierSku,
+  description: l.description,
+  unit: l.unit,
+  site: l.site,
+  delivery_date: l.date,
+  quantity: l.quantity,
+  prev_quantity: l.prevQuantity,
+  kind: l.type,
+  ref: l.ref,
+  flags: l.flags ?? [],
+});
+const num = (v) => (v === null || v === undefined ? null : Number(v));
+const rowToFcLine = (r) => ({
+  id: r.id,
+  forecastId: r.forecast_id,
+  lineNo: r.line_no,
+  sku: r.sku,
+  supplierSku: r.supplier_sku,
+  description: r.description,
+  unit: r.unit,
+  site: r.site,
+  date: r.delivery_date,
+  quantity: num(r.quantity),
+  prevQuantity: num(r.prev_quantity),
+  type: r.kind,
+  ref: r.ref,
+  flags: r.flags ?? [],
+});
+const FC_PATCH = { status: 'status', customer: 'customer', warnings: 'warnings' };
 
 // --- mappning mellan databasens snake_case och API:ets camelCase ---------
 const importToRow = (r) => ({
   file_name: r.fileName,
   format: r.format,
+  kind: r.kind ?? 'order',
+  forecast_count: r.forecasts?.length ?? 0,
   file_size: r.size,
   status: r.status,
   failed_step: r.failedStep,
   message: r.message,
   steps: r.steps,
   order_count: r.orders.length,
-  line_count: r.orders.reduce((n, o) => n + o.lines.length, 0),
-  warning_count: r.orders.reduce((n, o) => n + o.warnings.length, 0),
+  line_count: [...r.orders, ...(r.forecasts ?? [])].reduce((n, o) => n + o.lines.length, 0),
+  warning_count: [...r.orders, ...(r.forecasts ?? [])].reduce((n, o) => n + o.warnings.length, 0),
   raw_preview: r.rawPreview,
 });
 const rowToImport = (r) => ({
   id: r.id,
   fileName: r.file_name,
   format: r.format,
+  kind: r.kind ?? 'order',
+  forecastCount: r.forecast_count ?? 0,
   fileSize: r.file_size,
   status: r.status,
   failedStep: r.failed_step,
@@ -119,6 +195,13 @@ export function createSupabaseDb({ url, key }) {
     return row;
   }
 
+  async function insertForecast(f, importId) {
+    const row = check(await sb.from(T.forecasts).insert(forecastToRow(f, importId)).select('id').single());
+    const lines = (f.lines ?? []).map((l) => fcLineToRow(l, row.id));
+    for (let i = 0; i < lines.length; i += 1000) check(await sb.from(T.fcLines).insert(lines.slice(i, i + 1000)));
+    return row.id;
+  }
+
   return {
     info: { provider: 'supabase', label: 'Supabase', location: new URL(url).host },
 
@@ -130,10 +213,50 @@ export function createSupabaseDb({ url, key }) {
     async saveImport(result, { saveOrders = true } = {}) {
       const imp = check(await sb.from(T.imports).insert(importToRow(result)).select().single());
       const orderIds = [];
+      const forecastIds = [];
       if (saveOrders) {
         for (const o of result.orders) orderIds.push((await insertOrder(o, imp.id)).id);
+        for (const f of result.forecasts ?? []) forecastIds.push(await insertForecast(f, imp.id));
       }
-      return { import: rowToImport(imp), orderIds };
+      return { import: rowToImport(imp), orderIds, forecastIds };
+    },
+
+    // ---- prognoser
+    async listForecasts({ customerKey } = {}) {
+      let q = sb.from(T.forecasts).select('*').order('forecast_date', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }).limit(1000);
+      if (customerKey) q = q.eq('customer_key', customerKey);
+      return check(await q).map(rowToForecast);
+    },
+
+    async forecastLines(ids) {
+      if (!ids.length) return [];
+      // Supabase ger högst 1000 rader per anrop – hämta i sidor
+      const out = [];
+      for (let from = 0; ; from += 1000) {
+        const rows = check(await sb.from(T.fcLines).select('*').in('forecast_id', ids).order('forecast_id').order('line_no').range(from, from + 999));
+        out.push(...rows.map(rowToFcLine));
+        if (rows.length < 1000) break;
+      }
+      return out;
+    },
+
+    async getForecast(id) {
+      const { data, error } = await sb.from(T.forecasts).select('*').eq('id', id).maybeSingle();
+      if (error) throw new Error(`Supabase: ${error.message}`);
+      if (!data) return null;
+      return { ...rowToForecast(data), lines: await this.forecastLines([id]) };
+    },
+
+    async updateForecast(id, patch) {
+      const row = {};
+      for (const [k, v] of Object.entries(patch)) if (FC_PATCH[k]) row[FC_PATCH[k]] = v;
+      if (Object.keys(row).length) check(await sb.from(T.forecasts).update(row).eq('id', id));
+      return this.getForecast(id);
+    },
+
+    async deleteForecast(id) {
+      const data = check(await sb.from(T.forecasts).delete().eq('id', id).select('id'));
+      return data.length > 0;
     },
 
     async listImports({ limit = 50 } = {}) {
@@ -184,6 +307,7 @@ export function createSupabaseDb({ url, key }) {
     },
 
     async reset() {
+      check(await sb.from(T.forecasts).delete().not('id', 'is', null));
       check(await sb.from(T.imports).delete().not('id', 'is', null));
       check(await sb.from(T.orders).delete().not('id', 'is', null));
     },

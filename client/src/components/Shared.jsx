@@ -102,13 +102,13 @@ export function Dropzone({ onFiles, compact = false, children }) {
       {compact ? (
         <>
           <div className="icon-box"><IconUpload /></div>
-          <div className="txt"><strong>Dra hit orderfiler</strong>PDF, Excel, CSV, XML, EDIFACT eller text</div>
+          <div className="txt"><strong>Dra hit ordrar eller prognoser</strong>PDF, Excel, CSV, XML, EDIFACT eller text</div>
           <button className="btn btn-primary" onClick={pick}>Välj filer</button>
         </>
       ) : (
         <>
           <div className="icon-box"><IconUpload size={22} /></div>
-          <h3>Dra och släpp orderfiler här</h3>
+          <h3>Dra och släpp ordrar eller prognoser här</h3>
           <div className="or">eller</div>
           <button className="btn btn-primary" onClick={pick}>Välj filer på datorn</button>
           {children}

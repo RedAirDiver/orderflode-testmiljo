@@ -25,7 +25,7 @@ export default function Overview({ stats, version, queue }) {
             <IconSearch size={16} />
             <input placeholder="Sök order, kund eller artikel" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Sök" />
           </form>
-          <a className="btn btn-primary" href="#/import"><IconUpload size={16} /> Importera orderfiler</a>
+          <a className="btn btn-primary" href="#/import"><IconUpload size={16} /> Importera filer</a>
         </div>
       </div>
 
@@ -65,7 +65,7 @@ export default function Overview({ stats, version, queue }) {
           <div className="grid grid-2">
             <div className="card"><IntakeChart intake={stats.intake} currentWeek={stats.week} /></div>
             <div className="card">
-              <div className="card-head"><h2>Importera orderfiler</h2><a href="#/import">Öppna importen</a></div>
+              <div className="card-head"><h2>Importera filer</h2><a href="#/import">Öppna importen</a></div>
               <Dropzone compact onFiles={(files) => { queue.enqueueFiles(files); go('/import'); }} />
               <div style={{ marginTop: 12 }}>
                 {recentQueue.length === 0 && <p className="muted" style={{ fontSize: 12 }}>Inga filer importerade i den här sessionen.</p>}
@@ -97,6 +97,12 @@ export default function Overview({ stats, version, queue }) {
 export function summary(result) {
   if (!result) return '';
   if (result.status === 'stopped') return result.message;
+  if (result.kind === 'forecast') {
+    const rows = result.forecasts.reduce((n, f) => n + f.lines.length, 0);
+    const arts = result.forecasts.reduce((n, f) => n + f.totals.articles, 0);
+    const dev = result.forecasts.reduce((n, f) => n + f.warnings.filter((w) => w.severity !== 'low').length, 0);
+    return `Prognos · ${arts} artiklar, ${rows} rader · ${dev ? `${dev} avvikelser` : 'inga avvikelser'}`;
+  }
   const lines = result.orders.reduce((n, o) => n + o.lines.length, 0);
   const warn = result.orders.reduce((n, o) => n + o.warnings.length, 0);
   return `${lines} orderrader${result.orders.length > 1 ? ` i ${result.orders.length} ordrar` : ''} · ${warn ? `${warn} avvikelser` : 'inga avvikelser'}`;

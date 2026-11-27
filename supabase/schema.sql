@@ -69,3 +69,54 @@ alter table public.oi_order_lines enable row level security;
 -- några roller. Servern (secret/service_role-nyckeln) behöver läsa och skriva.
 -- anon och authenticated får medvetet INGA rättigheter.
 grant select, insert, update, delete on public.oi_imports, public.oi_orders, public.oi_order_lines to service_role;
+
+-- ---------------------------------------------------------------------------
+-- Kundprognoser (leveransplaner). Kan köras om – allt är "if not exists".
+-- ---------------------------------------------------------------------------
+alter table public.oi_imports add column if not exists kind text not null default 'order';
+alter table public.oi_imports add column if not exists forecast_count integer not null default 0;
+
+create table if not exists public.oi_forecasts (
+  id               uuid primary key default gen_random_uuid(),
+  import_id        uuid references public.oi_imports(id) on delete set null,
+  customer_key     text,             -- kund:<nr> | lev:<vårt lev.nr> | namn:<namn>
+  customer         text,
+  customer_number  text,
+  supplier_number  text,             -- vårt leverantörsnummer hos kunden
+  plan_number      text,
+  forecast_date    date,
+  status           text not null default 'parsed' check (status in ('parsed','deviation','approved','replaced')),
+  warnings         jsonb not null default '[]'::jsonb,
+  totals           jsonb not null default '{}'::jsonb,
+  sites            jsonb not null default '[]'::jsonb,
+  fingerprint      text,             -- känner igen samma prognos i olika format
+  previous_id      uuid references public.oi_forecasts(id) on delete set null,
+  source           text,
+  file_name        text,
+  created_at       timestamptz not null default now()
+);
+
+create table if not exists public.oi_forecast_lines (
+  id             uuid primary key default gen_random_uuid(),
+  forecast_id    uuid not null references public.oi_forecasts(id) on delete cascade,
+  line_no        integer not null,
+  sku            text,
+  supplier_sku   text,
+  description    text,
+  unit           text,
+  site           text,
+  delivery_date  date,
+  quantity       numeric(14,3),
+  prev_quantity  numeric(14,3),
+  kind           text,             -- Prognos | Fast order | ...
+  ref            text,
+  flags          jsonb not null default '[]'::jsonb
+);
+
+create index if not exists oi_forecasts_key_idx      on public.oi_forecasts(customer_key, forecast_date desc);
+create index if not exists oi_forecast_lines_fc_idx  on public.oi_forecast_lines(forecast_id);
+create index if not exists oi_forecast_lines_sku_idx on public.oi_forecast_lines(sku);
+
+alter table public.oi_forecasts      enable row level security;
+alter table public.oi_forecast_lines enable row level security;
+grant select, insert, update, delete on public.oi_forecasts, public.oi_forecast_lines to service_role;

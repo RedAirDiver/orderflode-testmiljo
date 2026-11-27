@@ -9,6 +9,7 @@ import Orders from './pages/Orders.jsx';
 import OrderDetail from './pages/OrderDetail.jsx';
 import Deviations from './pages/Deviations.jsx';
 import Forecast from './pages/Forecast.jsx';
+import ForecastDetail from './pages/ForecastDetail.jsx';
 import Customers from './pages/Customers.jsx';
 import Settings from './pages/Settings.jsx';
 
@@ -58,7 +59,7 @@ export default function App() {
     case 'import': page = <ImportPage {...ctx} />; break;
     case 'ordrar': page = id ? <OrderDetail id={id} {...ctx} /> : <Orders {...ctx} />; break;
     case 'avvikelser': page = <Deviations {...ctx} />; break;
-    case 'prognoser': page = <Forecast {...ctx} />; break;
+    case 'prognoser': page = id ? <ForecastDetail id={id} {...ctx} /> : <Forecast {...ctx} />; break;
     case 'kunder': page = <Customers {...ctx} />; break;
     case 'installningar': page = <Settings {...ctx} />; break;
     default: page = <Overview {...ctx} />;

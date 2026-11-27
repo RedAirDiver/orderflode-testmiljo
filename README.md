@@ -1,6 +1,6 @@
 # Orderflöde – testmiljö
 
-Testmiljö för att läsa in ordrar från **PDF, Excel (XLS/XLSX), CSV, XML, EDIFACT och textfiler**. Det går också att **klistra in XML eller ren text** i ett formulär. Byggd med React (Vite) och Node.js (Express). Den grafiska designen följer skissen *Orderflöde IP*.
+Testmiljö för att läsa in **kundprognoser (leveransplaner)** och ordrar från **PDF, Excel (XLS/XLSX), CSV, XML, EDIFACT och textfiler**. Prognoserna sammanställs per artikel och period, och avvikelser flaggas. Det går också att **klistra in XML eller ren text** i ett formulär. Byggd med React (Vite) och Node.js (Express). Den grafiska designen följer skissen *Orderflöde IP*.
 
 ```
 ┌──────────────┐  fil / text   ┌──────────────────────────────────────────┐    ┌───────────────┐
@@ -56,7 +56,7 @@ Google Sheets passar bättre som *export* eller rapport än som databas. Det gå
 
 ### Koppla mot Supabase
 
-1. Öppna projektet i Supabase → **SQL Editor** → klistra in [`supabase/schema.sql`](supabase/schema.sql) → **Run**. Tabellerna får prefixet `oi_` och krockar därför inte med befintliga tabeller.
+1. Öppna projektet i Supabase → **SQL Editor** → klistra in [`supabase/schema.sql`](supabase/schema.sql) → **Run**. Kör om hela filen när den har ändrats. Den kan köras flera gånger. Tabellerna får prefixet `oi_` och krockar därför inte med befintliga tabeller.
 2. **Project Settings → API**: kopiera *Project URL* och *secret key* (`sb_secret_…`, eller den äldre `service_role`).
 3. Lägg dem i `.env`:
    ```
@@ -98,6 +98,41 @@ Formatet avgörs av filens innehåll (magiska bytes, `<?xml`, `UNA/UNB`, avgrän
 
 Testerna i [`server/test/`](server/test/parsers.test.js) kör alla exempelfiler.
 
+## Kundprognoser
+
+En fil som ser ut som en prognos känns igen automatiskt. Det går också att välja **Dokumenttyp → Prognos** vid import. Tolkningen finns i [`forecast.js`](server/src/parsers/forecast.js).
+
+| Layout | Känns igen på |
+|---|---|
+| XML, Monitor ERP `FORECAST401` | `Forecast` → `Part` (artikel) → `Row` (DeliveryDate, Quantity). Kund = `Buyer`, vårt lev.nr = `Supplier` |
+| Excel/CSV, lång tabell | Kolumner som *Product Id, Shipment Time, Dmd Qty, Prev Dmd Qty, Site Name, Forecast Date*, eller svenska motsvarigheter |
+| Excel/CSV, bred tabell | Artikel per rad och en kolumn per vecka (`v49`, `W05`, `2027-W05`) eller månad (`jan 27`, `2027-01`) |
+| PDF/text, leveransplan | Artikelrubrik, typ (*Prognos*), rader `ÅÅÅÅ-MM-DD antal enhet #ref` och *Artikelsummor* |
+
+**Avvikelser i en prognos**
+
+- **Hög:**
+  - kund saknas
+  - artikelsumma i PDF stämmer inte
+  - leveransdatum före prognosdatum
+  - ändringar inom 8 veckor
+  - ändring ≥ 30 % de närmaste två månaderna mot förra prognosen
+- **Medel:**
+  - kort varsel (< 14 dagar)
+  - dubblettrader
+  - ändring > 50 % mot föregående antal i filen
+  - artiklar som försvunnit sedan förra prognosen
+- **Låg:**
+  - annan enhet än styck
+  - nya artiklar
+  - samma prognos redan inläst, t.ex. PDF och XML av samma plan
+
+Gränserna ändras i `FORECAST_RULES`.
+
+**Jämförelse:** varje kund identifieras med kundnummer, annars med vårt leverantörsnummer hos kunden. En ny prognos jämförs per artikel och månad med kundens förra prognos. Under **Prognoser** visas den senaste prognosen per kund, summerad per artikel och månad eller vecka.
+
+Riktiga kundfiler läggs i `kundfiler/`. Mappen ignoreras av git, och testet för den mappen körs bara lokalt.
+
 ### Nästa steg för tolkningen
 
 - **AI-tolkning** (t.ex. Claude) som reserv när reglerna inte hittar rader, för PDF:er med fri layout. Lägg till den i `parseFile()` efter steget *Extraherar*.
@@ -111,9 +146,12 @@ Testerna i [`server/test/`](server/test/parsers.test.js) kör alla exempelfiler.
 |---|---|---|
 | GET | `/api/health` | Status och datalager |
 | GET | `/api/stats` | Nyckeltal för översikten |
-| POST | `/api/imports` | `multipart/form-data` med fältet `files` (flera). Valfritt: `mode=review\|dryrun`, `format`, `customer` |
+| POST | `/api/imports` | `multipart/form-data` med fältet `files` (flera). Valfritt: `mode=review\|dryrun`, `format`, `customer`, `kind=auto\|order\|forecast` |
 | POST | `/api/imports/text` | JSON `{ content, name?, format?: auto\|xml\|edifact\|csv\|text, mode?, customer? }` |
 | GET | `/api/imports` | Importlogg |
+| GET | `/api/forecasts` | Inlästa prognoser |
+| GET | `/api/forecasts/summary?group=month\|week` | Sammanställning: senaste prognosen per kund, per artikel och period |
+| GET/PATCH/DELETE | `/api/forecasts/:id` | Prognos med rader, godkänn (`status`) eller ta bort |
 | GET | `/api/orders?status=&q=` | Lista ordrar |
 | GET/PATCH/DELETE | `/api/orders/:id` | Läs, ändra status/fält, ta bort |
 | POST | `/api/orders` | Spara order (från torrkörning) |

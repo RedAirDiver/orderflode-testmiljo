@@ -29,7 +29,7 @@ const sb = createClient(url, key, {
 });
 console.log(`Ansluter till ${new URL(url).host} …`);
 let missing = 0;
-for (const table of ['oi_imports', 'oi_orders', 'oi_order_lines']) {
+for (const table of ['oi_imports', 'oi_orders', 'oi_order_lines', 'oi_forecasts', 'oi_forecast_lines']) {
   const { count, error } = await sb.from(table).select('*', { count: 'exact' }).limit(0);
   if (error) {
     missing++;
@@ -37,6 +37,10 @@ for (const table of ['oi_imports', 'oi_orders', 'oi_order_lines']) {
   } else {
     console.log(`✓ ${table} (${count} rader)`);
   }
+}
+{
+  const { error } = await sb.from('oi_imports').select('kind,forecast_count').limit(0);
+  if (error) { missing++; console.error(`✗ oi_imports saknar kolumnerna kind/forecast_count: ${error.message}`); }
 }
 if (missing) fail('Tabeller saknas eller saknar rättigheter. Kör hela supabase/schema.sql i Supabase → SQL Editor.');
 console.log('Klart – Supabase är redo.');
