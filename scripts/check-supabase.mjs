@@ -8,6 +8,7 @@ const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 require('dotenv').config({ path: path.join(ROOT, '.env'), quiet: true });
 const { createClient } = require('@supabase/supabase-js');
+const WebSocket = require('ws');
 
 const url = process.env.SUPABASE_URL;
 const key = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -22,7 +23,10 @@ if (process.env.DATA_PROVIDER && process.env.DATA_PROVIDER !== 'supabase') {
   console.warn(`! DATA_PROVIDER=${process.env.DATA_PROVIDER} – sätt DATA_PROVIDER=supabase för att appen ska använda Supabase`);
 }
 
-const sb = createClient(url, key, { auth: { persistSession: false } });
+const sb = createClient(url, key, {
+  auth: { persistSession: false },
+  ...(globalThis.WebSocket ? {} : { realtime: { transport: WebSocket } }),
+});
 console.log(`Ansluter till ${new URL(url).host} …`);
 let missing = 0;
 for (const table of ['oi_imports', 'oi_orders', 'oi_order_lines']) {

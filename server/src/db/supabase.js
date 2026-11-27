@@ -2,6 +2,14 @@
 // prefixet oi_ så att de inte krockar med annat i ett befintligt projekt.
 // Nyckeln (service role / secret key) används ENDAST på servern.
 import { createClient } from '@supabase/supabase-js';
+import WebSocket from 'ws';
+
+// Node 20 saknar inbyggd WebSocket, som supabase-js kräver vid start.
+// Hostinger kör Node 20 som standard – då används paketet ws i stället.
+export const supabaseOptions = {
+  auth: { persistSession: false, autoRefreshToken: false },
+  ...(globalThis.WebSocket ? {} : { realtime: { transport: WebSocket } }),
+};
 
 const T = {
   imports: 'oi_imports',
@@ -101,7 +109,7 @@ const check = ({ data, error }) => {
 };
 
 export function createSupabaseDb({ url, key }) {
-  const sb = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+  const sb = createClient(url, key, supabaseOptions);
 
   async function insertOrder(order, importId) {
     const row = check(await sb.from(T.orders).insert(orderToRow(order, importId)).select().single());
