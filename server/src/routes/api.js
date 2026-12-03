@@ -7,8 +7,6 @@ import { buildStats } from '../stats.js';
 import { customerKey, forecastFingerprint, compareWithPrevious, statusFor } from '../parsers/forecast.js';
 import { buildForecastSummary } from '../forecastSummary.js';
 
-const KINDS = ['auto', 'order', 'forecast'];
-const kindOf = (v) => (KINDS.includes(v) ? v : 'auto');
 
 const MAX_MB = Number(process.env.MAX_UPLOAD_MB || 15);
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_MB * 1024 * 1024, files: 20 } });
@@ -45,6 +43,13 @@ export function findDuplicate(forecast, fileHash, existing) {
   return null;
 }
 
+/** Samma fil i importloggen, även filer som stoppades och aldrig blev prognoser. */
+export function findImportDuplicate(fileHash, imports) {
+  const same = fileHash ? imports.filter((i) => i.steps?.fileHash === fileHash) : [];
+  const first = [...same].sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? ''))[0];
+  return first ? { reason: 'file', forecastId: null, fileName: first.fileName, customer: null, forecastDate: null, createdAt: first.createdAt, status: first.status } : null;
+}
+
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 export function createApiRouter(db, { clientBuilt = () => false, version = () => null } = {}) {
@@ -65,20 +70,21 @@ export function createApiRouter(db, { clientBuilt = () => false, version = () =>
   /**
    * POST /api/imports  (multipart, fält "files")
    * Fält: mode = review | dryrun, format = auto | pdf | excel | csv | xml | edifact | text,
-   *       customer = valfri kund som sätts om filen saknar kund.
+   *       customer = valfri kund som sätts om filen saknar kund,
+   *       duplicates = ask | import (läs in även om filen redan finns).
+   * Varje fil tolkas som prognos. Ordrar tolkas inte i importen.
    */
   r.post('/imports', upload.array('files'), wrap(async (req, res) => {
     const mode = req.body.mode === 'dryrun' ? 'dryrun' : 'review';
     const forceFormat = req.body.format && req.body.format !== 'auto' ? req.body.format : null;
     const customer = req.body.customer?.trim() || null;
-    const kind = kindOf(req.body.kind);
     const duplicates = duplicatesOf(req.body.duplicates);
     if (!req.files?.length) return res.status(400).json({ error: 'Inga filer skickades.' });
 
     const results = [];
     for (const file of req.files) {
       const fileName = fixName(file.originalname);
-      const result = await parseFile({ fileName, buffer: file.buffer, forceFormat, kind });
+      const result = await parseFile({ fileName, buffer: file.buffer, forceFormat });
       results.push(await finish(result, { mode, customer, duplicates, fileHash: sha256(file.buffer) }));
     }
     res.status(mode === 'dryrun' ? 200 : 201).json({ mode, results });
@@ -94,38 +100,19 @@ export function createApiRouter(db, { clientBuilt = () => false, version = () =>
     if (!content || !String(content).trim()) return res.status(400).json({ error: 'Ingen text att tolka.' });
     const mode = req.body.mode === 'dryrun' ? 'dryrun' : 'review';
     const customer = req.body.customer?.trim() || null;
-    const result = await parseTextInput({ content, name: name?.trim() || 'Inklistrad text', forceFormat: format, kind: kindOf(req.body.kind) });
+    const result = await parseTextInput({ content, name: name?.trim() || 'Inklistrad text', forceFormat: format });
     const fileHash = sha256(String(content));
     res.status(mode === 'dryrun' ? 200 : 201).json({ mode, results: [await finish(result, { mode, customer, duplicates: duplicatesOf(req.body.duplicates), fileHash })] });
   }));
 
-  /** Gemensamt efter tolkning: kundval, dubblettkontroll och sparande. */
-  async function finish(result, { mode, customer, duplicates = 'ask', fileHash = null }) {
-    if (result.kind === 'forecast') return finishForecasts(result, { mode, customer, duplicates, fileHash });
-    if (customer) {
-      for (const o of result.orders) {
-        if (!o.customer) {
-          o.customer = customer;
-          o.warnings = o.warnings.filter((w) => w.message !== 'Kund kunde inte identifieras');
-        }
-      }
-    }
-    // Dubblettkontroll mot redan inlästa ordrar
-    const existing = await db.existingOrderNumbers(result.orders.map((o) => o.orderNumber));
-    for (const o of result.orders) {
-      if (existing.has(o.orderNumber)) o.warnings.push({ severity: 'low', message: 'Möjlig dubblett av tidigare order' });
-      o.status = o.warnings.length ? 'deviation' : 'parsed';
-    }
-
-    const saved = mode === 'dryrun' ? null : await db.saveImport(result, { saveOrders: true });
-    result.orders.forEach((o, i) => { o.id = saved?.orderIds[i] ?? null; });
-    return { ...result, importId: saved?.import.id ?? null, saved: Boolean(saved), rawPreview: undefined };
-  }
+  /** Efter tolkning: kundval, dubblettkontroll, jämförelse och sparande. */
+  const finish = (result, opts) => finishForecasts(result, opts);
 
   /** Prognoser: kund, dubblett och jämförelse mot kundens förra prognos. */
-  async function finishForecasts(result, { mode, customer, duplicates, fileHash }) {
-    const all = await db.listForecasts();
+  async function finishForecasts(result, { mode, customer, duplicates = 'ask', fileHash = null }) {
+    const [all, imports] = await Promise.all([db.listForecasts(), db.listImports({ limit: 1000 })]);
     let duplicate = null;
+    result.fileHash = fileHash;
     for (const f of result.forecasts) {
       f.customerKey = customerKey(f) ?? (customer ? customerKey({ customer }) : null);
       const history = all.filter((x) => x.customerKey && x.customerKey === f.customerKey);
@@ -154,7 +141,9 @@ export function createApiRouter(db, { clientBuilt = () => false, version = () =>
       f.status = statusFor(f.warnings);
       f.totals = { ...f.totals, fileHash };
     }
-    // Redan inläst: spara inte förrän användaren valt att läsa in filen igen
+    duplicate ??= findImportDuplicate(fileHash, imports);
+    // Redan inläst: spara inte förrän användaren valt att läsa in filen igen.
+    // En stoppad fil loggas inte heller en gång till.
     if (duplicate && mode !== 'dryrun' && duplicates !== 'import') {
       return { ...result, duplicate, importId: null, saved: false, rawPreview: undefined };
     }

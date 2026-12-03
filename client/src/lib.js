@@ -220,6 +220,7 @@ export function fmtWhen(iso) {
 export function duplicateText(dup) {
   if (!dup) return '';
   const when = fmtWhen(dup.createdAt);
+  if (dup.reason === 'file' && dup.status === 'stopped') return `Samma fil lästes redan in ${when} och stoppades då också.`;
   if (dup.reason === 'file') return `Den här filen lästes redan in ${when}${dup.fileName ? ` (${dup.fileName})` : ''}.`;
   const who = dup.customer ?? 'kunden';
   if (dup.reason === 'date') return `En prognos från ${who} med prognosdatum ${fmtDate(dup.forecastDate, { year: true })} lästes redan in ${when} (${dup.fileName}).`;

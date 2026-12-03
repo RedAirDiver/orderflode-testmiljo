@@ -66,6 +66,16 @@ if (fs.existsSync(dist)) {
   app.get(/^\/(?!api\/).*/, (_req, res) => { noCache(res); res.sendFile(path.join(dist, 'index.html')); });
 }
 
-app.listen(PORT, () => {
-  console.log(`Orderflöde API på http://localhost:${PORT}  ·  datalager: ${db.info.label} (${db.info.location})`);
+// Express 5 anropar callbacken även när servern inte kunde starta (t.ex. upptagen
+// port). Skriv då ett tydligt fel och avsluta med felkod i stället för att
+// låtsas att API:t kör.
+app.listen(PORT, (err) => {
+  if (err) {
+    const busy = err.code === 'EADDRINUSE';
+    console.error(busy
+      ? `Kunde inte starta Prognosflöde API: port ${PORT} används redan av ett annat program. Stäng det eller välj en annan port med ${DEV ? 'API_PORT' : 'PORT'}=<port>.`
+      : `Kunde inte starta Prognosflöde API på port ${PORT}: ${err.message}`);
+    process.exit(1);
+  }
+  console.log(`Prognosflöde API på http://localhost:${PORT}  ·  datalager: ${db.info.label} (${db.info.location})`);
 });

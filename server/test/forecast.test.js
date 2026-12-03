@@ -90,14 +90,14 @@ test('Samma prognos i olika format ger samma fingeravtryck', async () => {
   </Rows></Head></Forecast></FORECAST401>`;
   const text = 'Leveransplan 1 Leverantörsnummer Sida\n9 1/1\nUtskriftsdatum\n2026-11-18\nX1 Test\nPrognos\n2027-01-04 10,00 ST #1\n2027-01-04 0,00 ST #2\n';
   const a = (await parseTextInput({ content: xml })).forecasts[0];
-  const b = (await parseTextInput({ content: text.replace('2027-01-04 0,00 ST #2\n', '') + '' , kind: 'forecast' })).forecasts[0];
+  const b = (await parseTextInput({ content: text.replace('2027-01-04 0,00 ST #2\n', '') })).forecasts[0];
   assert.equal(forecastFingerprint(a.lines), forecastFingerprint(b.lines));
 });
 
-test('Ordrar tolkas fortfarande som ordrar', async () => {
+test('En order tolkas inte i importen utan stoppas', async () => {
   const r = await sample('Order_40-2186_Lindo.xml');
-  assert.equal(r.kind, 'order');
-  assert.equal(r.orders.length, 1);
+  assert.equal(r.status, 'stopped');
+  assert.equal(r.orders.length, 0);
 });
 
 test('Sammanställning: senaste prognos per kund, per månad', async () => {

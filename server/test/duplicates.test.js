@@ -51,6 +51,19 @@ test('Samma prognosfil igen stoppas med varning tills anv채ndaren v채ljer att l�
     assert.equal(forced.duplicate.reason, 'file');
     assert.equal((await localDb.listForecasts()).length, 2);
 
+    // En fil som stoppas (h채r en order) k채nns ocks책 igen andra och tredje g책ngen
+    const stopped1 = await upload(base, 'Order_40-2186_Lindo.xml');
+    assert.equal(stopped1.status, 'stopped');
+    assert.equal(stopped1.duplicate, null);
+    for (let i = 0; i < 2; i++) {
+      const again2 = await upload(base, 'Order_40-2186_Lindo.xml');
+      assert.equal(again2.status, 'stopped');
+      assert.equal(again2.duplicate.reason, 'file');
+      assert.equal(again2.duplicate.status, 'stopped');
+      assert.equal(again2.duplicate.fileName, 'Order_40-2186_Lindo.xml');
+    }
+    assert.equal((await localDb.listImports()).filter((i) => i.fileName === 'Order_40-2186_Lindo.xml').length, 1, 'en stoppad dubblett loggas inte igen');
+
     // En annan prognosfil 채r ingen dubblett
     const other = await upload(base, 'Prognos_4711_20261113.xml');
     assert.equal(other.saved, true);

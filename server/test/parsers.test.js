@@ -3,8 +3,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseFile, parseTextInput } from '../src/parsers/index.js';
-import { parseNumber, parseDate } from '../src/parsers/normalize.js';
+import { NO_FORECAST, parseFile, parseTextInput } from '../src/parsers/index.js';
+import { finalizeOrder, parseNumber, parseDate } from '../src/parsers/normalize.js';
+import { parseXml } from '../src/parsers/xml.js';
+import { parseText } from '../src/parsers/text.js';
+import { parseSpreadsheet } from '../src/parsers/spreadsheet.js';
+import { parseEdifact } from '../src/parsers/edifact.js';
 
 const SAMPLES = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../samples');
 const load = (name) => parseFile({ fileName: name, buffer: fs.readFileSync(path.join(SAMPLES, name)) });
@@ -25,51 +29,54 @@ test('parseDate normaliserar till ÅÅÅÅ-MM-DD', () => {
   assert.equal(parseDate(new Date(Date.UTC(2026, 10, 25))), '2026-11-25');
 });
 
-test('inklistrad XML tolkas', async () => {
-  const r = await parseTextInput({ content: '<Order><Ordernummer>1</Ordernummer><Kund>Test AB</Kund><Rad><Artikelnr>A-100</Artikelnr><Antal>2</Antal><Pris>10</Pris></Rad></Order>' });
-  assert.equal(r.format, 'xml');
-  assert.equal(r.orders[0].customer, 'Test AB');
-  assert.equal(r.orders[0].total, 20);
+// Orderparsarna finns kvar för serverns orderstöd, men används inte i importen
+const order = (raw) => finalizeOrder(raw);
+
+test('orderparsarna: XML, fritext och CSV', () => {
+  const x = order(parseXml('<Order><Ordernummer>1</Ordernummer><Kund>Test AB</Kund><Rad><Artikelnr>A-100</Artikelnr><Antal>2</Antal><Pris>10</Pris></Rad></Order>')[0]);
+  assert.equal(x.customer, 'Test AB');
+  assert.equal(x.total, 20);
+  const t = order(parseText('Ordernummer: 55\nKund: Fri Text AB\nABC-1  Skruv M8  10 st  2,50\n')[0]);
+  assert.equal(t.orderNumber, '55');
+  assert.equal(t.lines[0].unitPrice, 2.5);
+  const c = order(parseSpreadsheet('Ordernr;Kund;Artikelnr;Antal;Pris\n9;CSV AB;X-1;3;1,5\n', { type: 'string' })[0]);
+  assert.equal(c.total, 4.5);
 });
 
-test('inklistrad fritext tolkas', async () => {
-  const r = await parseTextInput({ content: 'Ordernummer: 55\nKund: Fri Text AB\nABC-1  Skruv M8  10 st  2,50\n' });
-  assert.equal(r.format, 'text');
-  assert.equal(r.orders[0].orderNumber, '55');
-  assert.equal(r.orders[0].lines[0].unitPrice, 2.5);
+test('orderparsarna läser exempelfilernas ordrar', { skip: !hasSamples && 'kör npm run samples först' }, () => {
+  const read = (n) => fs.readFileSync(path.join(SAMPLES, n));
+  assert.equal(parseXml(read('Order_40-2186_Lindo.xml').toString('utf8'))[0].orderNumber, '40-2186');
+  assert.equal(parseEdifact(read('ORDERS_D96A_2611.edi').toString('utf8'))[0].orderNumber, '40-2195');
+  assert.deepEqual(parseSpreadsheet(read('Orderlista_Kvarnby.xls')).map((o) => o.orderNumber), ['40-2188', '40-2194']);
 });
 
-test('inklistrad CSV känns igen', async () => {
-  const r = await parseTextInput({ content: 'Ordernr;Kund;Artikelnr;Antal;Pris\n9;CSV AB;X-1;3;1,5\n' });
-  assert.equal(r.format, 'csv');
-  assert.equal(r.orders[0].total, 4.5);
-});
-
-test('exempelfiler tolkas', { skip: !hasSamples && 'kör npm run samples först' }, async (t) => {
+test('importen tolkar bara prognoser: orderfiler och andra filer stoppas', { skip: !hasSamples && 'kör npm run samples först' }, async (t) => {
   const cases = [
-    ['Beställning 40-2191 Ståhlbergs.pdf', 'pdf', '40-2191', 6, 'deviation'],
-    ['Avrop_december_Nordverk.xlsx', 'excel', '40-2193', 5, 'parsed'],
-    ['Ordrar_Vanerns_Plat.csv', 'csv', '40-2189', 3, 'parsed'],
-    ['Order_40-2186_Lindo.xml', 'xml', '40-2186', 3, 'parsed'],
-    ['ORDERS_D96A_2611.edi', 'edifact', '40-2195', 3, 'parsed'],
-    ['Order_40-2190_Bergsmek.txt', 'text', '40-2190', 3, 'deviation'],
+    ['Beställning 40-2191 Ståhlbergs.pdf', 'pdf', 'match'],
+    ['Avrop_december_Nordverk.xlsx', 'excel', 'match'],
+    ['Ordrar_Vanerns_Plat.csv', 'csv', 'match'],
+    ['Order_40-2186_Lindo.xml', 'xml', 'match'],
+    ['ORDERS_D96A_2611.edi', 'edifact', 'extract'],
+    ['Order_40-2190_Bergsmek.txt', 'text', 'match'],
+    ['Orderlista_Kvarnby.xls', 'excel', 'match'],
+    ['Prislista_ritning_rev3.dwg', null, 'format'],
   ];
-  for (const [file, format, orderNumber, lines, status] of cases) {
+  for (const [file, format, step] of cases) {
     await t.test(file, async () => {
       const r = await load(file);
+      assert.equal(r.kind, 'forecast');
       assert.equal(r.format, format);
-      assert.equal(r.orders[0].orderNumber, orderNumber);
-      assert.equal(r.orders[0].lines.length, lines);
-      assert.equal(r.orders[0].status, status);
+      assert.equal(r.status, 'stopped');
+      assert.equal(r.failedStep, step);
+      assert.ok(r.message);
+      assert.deepEqual(r.orders, []);
+      assert.deepEqual(r.forecasts, []);
     });
   }
-  await t.test('.xls med två ordrar', async () => {
-    const r = await load('Orderlista_Kvarnby.xls');
-    assert.deepEqual(r.orders.map((o) => o.orderNumber), ['40-2188', '40-2194']);
-  });
-  await t.test('okänt format stoppas', async () => {
-    const r = await load('Prislista_ritning_rev3.dwg');
-    assert.equal(r.status, 'stopped');
-    assert.equal(r.failedStep, 'format');
-  });
+});
+
+test('inklistrad text utan prognosrader stoppas med förklaring', async () => {
+  const r = await parseTextInput({ content: 'Ordernummer: 55\nKund: Fri Text AB\nABC-1  Skruv M8  10 st  2,50\n' });
+  assert.equal(r.status, 'stopped');
+  assert.equal(r.message, NO_FORECAST);
 });

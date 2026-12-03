@@ -25,7 +25,7 @@ let seq = 0;
 
 export function useImportQueue({ onImported } = {}) {
   const [items, setItems] = useState([]);
-  const [options, setOptions] = useState({ customer: '', format: 'auto', mode: 'review', kind: 'auto' });
+  const [options, setOptions] = useState({ customer: '', format: 'auto', mode: 'review' });
   const busy = useRef(false);
 
   const patch = (id, p) => setItems((list) => list.map((it) => (it.id === id ? { ...it, ...(typeof p === 'function' ? p(it) : p) } : it)));
@@ -75,10 +75,10 @@ export function useImportQueue({ onImported } = {}) {
       patch(next.id, { steps: Object.fromEntries(STEPS.map((s, k) => [s, k < i ? 'ok' : k === i ? 'running' : 'pending'])) });
     }, 280);
 
-    const { customer, format, mode, kind, duplicates } = next.options;
+    const { customer, format, mode, duplicates } = next.options;
     const call = next.kind === 'file'
-      ? api.importFile(next.file, { customer, format: format === 'auto' ? '' : format, mode, kind, duplicates })
-      : api.importText({ content: next.content, name: next.name, format, customer, mode, kind, duplicates });
+      ? api.importFile(next.file, { customer, format: format === 'auto' ? '' : format, mode, duplicates })
+      : api.importText({ content: next.content, name: next.name, format, customer, mode, duplicates });
 
     call
       .then((res) => {
@@ -102,13 +102,9 @@ export function useImportQueue({ onImported } = {}) {
       });
   }, [items, onImported]);
 
-  /** Uppdatera en order i ett resultat (t.ex. efter "Skapa order"). */
-  const updateResultOrder = (itemId, index, order) =>
-    patch(itemId, (it) => ({ result: { ...it.result, orders: it.result.orders.map((o, k) => (k === index ? { ...o, ...order } : o)) } }));
-
   /** Uppdatera en prognos i ett resultat (t.ex. efter "Godkänn prognosen"). */
   const updateResultForecast = (itemId, index, forecast) =>
     patch(itemId, (it) => ({ result: { ...it.result, forecasts: it.result.forecasts.map((f, k) => (k === index ? { ...f, ...forecast } : f)) } }));
 
-  return { items, options, setOptions, enqueueFiles, enqueueText, remove, clearDone, importAgain, skip, updateResultOrder, updateResultForecast };
+  return { items, options, setOptions, enqueueFiles, enqueueText, remove, clearDone, importAgain, skip, updateResultForecast };
 }

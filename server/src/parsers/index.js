@@ -1,13 +1,11 @@
-// Tolkningspipeline: Läser → Format → Extraherar → Matchar → Validerar.
+// Tolkningspipeline för kundprognoser: Läser → Format → Extraherar → Matchar → Jämför.
 // Varje fil ger ett resultat med status per steg, så att gränssnittet kan
 // visa exakt var en fil stannade.
 import path from 'node:path';
 import { PDFParse } from 'pdf-parse';
-import { parseSpreadsheet } from './spreadsheet.js';
 import { parseXml } from './xml.js';
-import { parseText, looksDelimited } from './text.js';
-import { parseEdifact, looksLikeEdifact } from './edifact.js';
-import { finalizeOrder } from './normalize.js';
+import { looksDelimited } from './text.js';
+import { looksLikeEdifact } from './edifact.js';
 import * as XLSX from 'xlsx';
 import {
   looksLikeForecastXml, parseForecastXml, parseForecastWorkbook, looksLikeForecastText, parseForecastText, finalizeForecast,
@@ -77,23 +75,28 @@ async function extractPdfText(buffer) {
  * Tolkar inklistrad text (XML, EDIFACT, CSV/TSV eller fritext).
  * Formatet känns igen på innehållet om det inte anges.
  */
-export function parseTextInput({ content, name = 'Inklistrad text', forceFormat = null, kind = 'auto' }) {
+export function parseTextInput({ content, name = 'Inklistrad text', forceFormat = null }) {
   const text = String(content ?? '');
   let format = forceFormat;
   if (!format || format === 'auto') {
     const t = text.trimStart();
     format = looksLikeEdifact(t) ? 'edifact' : t.startsWith('<') ? 'xml' : looksDelimited(t) ? 'csv' : 'text';
   }
-  return parseFile({ fileName: name, buffer: Buffer.from(text, 'utf8'), forceFormat: format, kind });
+  return parseFile({ fileName: name, buffer: Buffer.from(text, 'utf8'), forceFormat: format });
 }
 
+/** Förklaring när en fil inte innehåller några prognosrader. */
+export const NO_FORECAST = 'Inga prognosrader med artikel, datum och antal hittades. Bara prognoser och leveransplaner tolkas – filen kan vara en order, en skiss eller ett format som inte stöds ännu.';
+
 /**
- * Tolkar en fil. `forceFormat` kan sättas från gränssnittet (Tolkningsmall).
- * Returnerar { format, formatLabel, status, steps, failedStep, message, orders, rawPreview }.
+ * Tolkar en fil som kundprognos. Importen tolkar bara prognoser, aldrig
+ * ordrar: hittas inga prognosrader stoppas filen för manuell hantering.
+ * `forceFormat` kan sättas från gränssnittet (Tolkningsmall).
+ * Returnerar { format, formatLabel, kind: 'forecast', status, steps, failedStep, message, forecasts, orders: [], rawPreview }.
  */
-export async function parseFile({ fileName, buffer, forceFormat = null, kind = 'auto' }) {
+export async function parseFile({ fileName, buffer, forceFormat = null }) {
   const steps = Object.fromEntries(STEPS.map((s) => [s, 'pending']));
-  const result = { fileName, size: buffer.length, format: null, formatLabel: 'Okänt', kind: 'order', status: 'done', steps, failedStep: null, message: null, orders: [], forecasts: [], rawPreview: null };
+  const result = { fileName, size: buffer.length, format: null, formatLabel: 'Okänt', kind: 'forecast', status: 'done', steps, failedStep: null, message: null, orders: [], forecasts: [], rawPreview: null };
   const fail = (step, message) => {
     steps[step] = 'error';
     STEPS.slice(STEPS.indexOf(step) + 1).forEach((s) => (steps[s] = 'skipped'));
@@ -109,52 +112,45 @@ export async function parseFile({ fileName, buffer, forceFormat = null, kind = '
   result.formatLabel = FORMATS[format].label;
   steps.format = 'ok';
 
-  // kind: 'auto' känner igen prognoser på innehållet, 'forecast' tvingar prognos,
-  // 'order' tvingar order.
-  const wantForecast = (detected) => kind === 'forecast' || (kind === 'auto' && detected);
-  let rawOrders;
   let rawForecasts = null;
+  let looksLikeForecast = false;
   try {
     switch (format) {
       case 'pdf': {
         const text = await extractPdfText(buffer);
         result.rawPreview = text.slice(0, 20000);
         if (!text.trim()) return fail('extract', 'PDF:en saknar textlager (skannad bild). OCR krävs.');
-        if (wantForecast(looksLikeForecastText(text))) rawForecasts = parseForecastText(text);
-        else rawOrders = parseText(text);
+        looksLikeForecast = looksLikeForecastText(text);
+        rawForecasts = parseForecastText(text);
         break;
       }
       case 'excel': {
         const wb = XLSX.read(buffer, { type: 'buffer', cellDates: true });
-        if (kind !== 'order') rawForecasts = parseForecastWorkbook(wb, { sheetHint: kind === 'forecast' });
-        if (!rawForecasts) rawOrders = parseSpreadsheet(buffer);
+        rawForecasts = parseForecastWorkbook(wb, { sheetHint: true });
         break;
       }
       case 'csv': {
         const text = decode(buffer);
         result.rawPreview = text.slice(0, 20000);
-        if (kind !== 'order') rawForecasts = parseForecastWorkbook(XLSX.read(text, { type: 'string', raw: true }), { sheetHint: kind === 'forecast' });
-        if (!rawForecasts) rawOrders = parseSpreadsheet(text, { type: 'string' });
+        rawForecasts = parseForecastWorkbook(XLSX.read(text, { type: 'string', raw: true }), { sheetHint: true });
         break;
       }
       case 'xml': {
         const text = decode(buffer);
         result.rawPreview = text.slice(0, 20000);
-        if (wantForecast(looksLikeForecastXml(text))) rawForecasts = parseForecastXml(text);
-        else rawOrders = parseXml(text);
+        looksLikeForecast = looksLikeForecastXml(text);
+        rawForecasts = parseForecastXml(text);
         break;
       }
       case 'edifact': {
-        const text = decode(buffer);
-        result.rawPreview = text.slice(0, 20000);
-        rawOrders = parseEdifact(text);
-        break;
+        result.rawPreview = decode(buffer).slice(0, 20000);
+        return fail('extract', 'EDIFACT-prognoser (DELFOR) kan inte tolkas ännu. Filen behöver hanteras manuellt.');
       }
       default: {
         const text = decode(buffer);
         result.rawPreview = text.slice(0, 20000);
-        if (wantForecast(looksLikeForecastText(text))) rawForecasts = parseForecastText(text);
-        else rawOrders = parseText(text);
+        looksLikeForecast = looksLikeForecastText(text);
+        rawForecasts = parseForecastText(text);
       }
     }
   } catch (err) {
@@ -162,20 +158,12 @@ export async function parseFile({ fileName, buffer, forceFormat = null, kind = '
   }
   steps.extract = 'ok';
 
-  if (rawForecasts) {
-    result.kind = 'forecast';
-    const found = rawForecasts.filter((f) => f.lines.length);
-    if (!found.length) return fail('match', 'Filen ser ut som en prognos men inga rader med artikel, datum och antal hittades.');
-    steps.match = 'ok';
-    result.forecasts = found.map((f) => ({ ...finalizeForecast(f), source: result.formatLabel, fileName }));
-    steps.validate = result.forecasts.some((f) => f.status === 'deviation') ? 'warning' : 'ok';
-    return result;
+  const found = (rawForecasts ?? []).filter((f) => f.lines.length);
+  if (!found.length) {
+    return fail('match', looksLikeForecast ? 'Filen ser ut som en prognos men inga rader med artikel, datum och antal hittades.' : NO_FORECAST);
   }
-
-  if (!rawOrders.length) return fail('match', 'Hittade inga ordrar eller orderrader i filen. Kontrollera kolumnrubriker eller format.');
   steps.match = 'ok';
-
-  result.orders = rawOrders.map((o) => ({ ...finalizeOrder(o), source: result.formatLabel, fileName }));
-  steps.validate = result.orders.some((o) => o.warnings.length) ? 'warning' : 'ok';
+  result.forecasts = found.map((f) => ({ ...finalizeForecast(f), source: result.formatLabel, fileName }));
+  steps.validate = result.forecasts.some((f) => f.status === 'deviation') ? 'warning' : 'ok';
   return result;
 }

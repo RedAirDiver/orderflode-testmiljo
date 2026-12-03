@@ -189,11 +189,11 @@ export default function Overview({ summary, forecasts, deviations, loadError, qu
 export function resultSummary(result) {
   if (!result) return '';
   if (result.status === 'stopped') return result.message;
-  if (result.kind === 'forecast') {
+  if (result.forecasts?.length) {
     const rows = result.forecasts.reduce((n, f) => n + f.lines.length, 0);
     const arts = result.forecasts.reduce((n, f) => n + f.totals.articles, 0);
     const dev = result.forecasts.reduce((n, f) => n + f.warnings.filter((w) => w.severity !== 'low').length, 0);
     return `${arts} artiklar, ${rows} prognosrader · ${dev ? `${dev} avvikelser` : 'inga avvikelser'}`;
   }
-  return 'Filen tolkades som en order. Välj Dokumenttyp Prognos och läs in den igen.';
+  return result.message ?? 'Inga prognosrader hittades.';
 }

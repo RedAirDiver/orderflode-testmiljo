@@ -86,7 +86,7 @@ export default function ImportPage({ queue, notify, refresh, forecasts }) {
             </div>
             {tab === 'files' ? (
               <Dropzone onFiles={queue.enqueueFiles}>
-                <div className="chips">{['PDF', 'EXCEL', 'CSV', 'XML', 'EDIFACT', 'TEXT'].map((c) => <span className="chip" key={c}>{c}</span>)}</div>
+                <div className="chips">{['PDF', 'EXCEL', 'CSV', 'XML', 'TEXT'].map((c) => <span className="chip" key={c}>{c}</span>)}</div>
               </Dropzone>
             ) : (
               <form className="card stack" onSubmit={submitPaste} style={{ gap: 12 }}>
@@ -122,12 +122,6 @@ export default function ImportPage({ queue, notify, refresh, forecasts }) {
               <input list="customer-list" value={options.customer} onChange={(e) => setOptions({ ...options, customer: e.target.value })} placeholder="Identifiera automatiskt" />
               <datalist id="customer-list">{customers.map((c) => <option key={c} value={c} />)}</datalist>
             </label>
-            <label className="field">Dokumenttyp
-              <select value={options.kind} onChange={(e) => setOptions({ ...options, kind: e.target.value })}>
-                <option value="auto">Identifiera automatiskt</option>
-                <option value="forecast">Prognos / leveransplan</option>
-              </select>
-            </label>
             <label className="field">Tolkningsmall
               <select value={options.format} onChange={(e) => setOptions({ ...options, format: e.target.value })}>
                 <option value="auto">Välj utifrån format och avsändare</option>
@@ -135,7 +129,6 @@ export default function ImportPage({ queue, notify, refresh, forecasts }) {
                 <option value="excel">Tvinga Excel</option>
                 <option value="csv">Tvinga CSV</option>
                 <option value="xml">Tvinga XML</option>
-                <option value="edifact">Tvinga EDIFACT</option>
                 <option value="text">Tvinga fritext</option>
               </select>
             </label>
@@ -286,6 +279,7 @@ function QueueItem({ it, open, onToggle, onRemove, onSkip, onImportAgain, notify
       : it.state === 'running' ? `${STEP_LABELS[STEPS[cur ?? 0]]} – ${STEP_LONG[STEPS[cur ?? 0]]}`
         : it.state === 'duplicate' ? `${duplicateText(dup)} Den har inte sparats igen.`
           : it.state === 'skipped' ? `Hoppades över – filen lästes redan in ${fmtWhen(dup?.createdAt)}.`
+            : it.state === 'stopped' ? `${it.result?.message ?? ''}${dup ? ` ${duplicateText(dup)}` : ''}`
             : resultSummary(it.result)
               + (it.result && !it.result.saved && it.state === 'done' ? ' · torrkörning, ej sparad' : '')
               + (it.result?.saved && it.result.duplicate ? ` · inläst igen (fanns sedan ${fmtWhen(it.result.duplicate.createdAt)})` : '')

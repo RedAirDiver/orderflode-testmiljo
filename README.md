@@ -148,7 +148,7 @@ Riktiga kundfiler läggs i `kundfiler/`. Mappen ignoreras av git, och testet fö
 |---|---|---|
 | GET | `/api/health` | Status, datalager och vilken version som körs (`version.client` och `version.server`: byggnummer, commit och tid) |
 | GET | `/api/stats` | Nyckeltal för översikten |
-| POST | `/api/imports` | `multipart/form-data` med fältet `files` (flera). Valfritt: `mode=review\|dryrun`, `format`, `customer`, `kind=auto\|order\|forecast`, `duplicates=ask\|import`. En prognosfil som redan lästs in (samma filinnehåll, samma kund och prognosdatum eller samma rader) sparas inte, utan svaret får `duplicate`. Med `duplicates=import` sparas den ändå |
+| POST | `/api/imports` | `multipart/form-data` med fältet `files` (flera). Valfritt: `mode=review\|dryrun`, `format`, `customer`, `duplicates=ask\|import`. Varje fil tolkas som prognos, aldrig som order. En fil utan prognosrader stoppas. En prognosfil som redan lästs in (samma filinnehåll, samma kund och prognosdatum eller samma rader) sparas inte, utan svaret får `duplicate`. Med `duplicates=import` sparas den ändå |
 | POST | `/api/imports/text` | JSON `{ content, name?, format?: auto\|xml\|edifact\|csv\|text, mode?, customer? }` |
 | GET | `/api/imports` | Importlogg |
 | GET | `/api/forecasts` | Inlästa prognoser |
