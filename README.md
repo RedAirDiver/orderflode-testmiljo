@@ -1,12 +1,14 @@
-# Orderflöde – testmiljö
+# Prognosflöde – testmiljö
 
-Testmiljö för att läsa in **kundprognoser (leveransplaner)** och ordrar från **PDF, Excel (XLS/XLSX), CSV, XML, EDIFACT och textfiler**. Prognoserna sammanställs per artikel och period, och avvikelser flaggas. Det går också att **klistra in XML eller ren text** i ett formulär. Byggd med React (Vite) och Node.js (Express). Den grafiska designen följer skissen *Orderflöde IP*.
+Testmiljö för att läsa in **kundprognoser (leveransplaner)** från **PDF, Excel (XLS/XLSX), CSV, XML, EDIFACT och textfiler**. Varje ny prognos jämförs med kundens förra version, prognoserna sammanställs per artikel och vecka eller månad, och avvikelser flaggas. Det går också att **klistra in XML eller ren text** i ett formulär. Byggd med React (Vite) och Node.js (Express). Den grafiska designen följer skissen *Prognosflöde IP*.
+
+Gränssnittet visar bara prognoser: Översikt, Filimport, Avvikelser, Prognoser och Kunder. Servern kan fortfarande tolka ordrar (`/api/orders`), men ordersidorna är dolda tills ordrar ska läsas in.
 
 ```
 ┌──────────────┐  fil / text   ┌──────────────────────────────────────────┐    ┌───────────────┐
 │ React (Vite) │ ────────────▶ │ Node.js / Express                        │ ─▶ │ Supabase      │
 │ Översikt     │               │ Läser → Format → Extraherar → Matchar →  │    │ (eller lokal  │
-│ Filimport    │ ◀──────────── │ Validerar  → normaliserad order          │ ◀─ │  JSON-fil)    │
+│ Filimport    │ ◀──────────── │ Jämför med förra prognosen               │ ◀─ │  JSON-fil)    │
 └──────────────┘   resultat    └──────────────────────────────────────────┘    └───────────────┘
 ```
 
@@ -150,9 +152,9 @@ Riktiga kundfiler läggs i `kundfiler/`. Mappen ignoreras av git, och testet fö
 | POST | `/api/imports/text` | JSON `{ content, name?, format?: auto\|xml\|edifact\|csv\|text, mode?, customer? }` |
 | GET | `/api/imports` | Importlogg |
 | GET | `/api/forecasts` | Inlästa prognoser |
-| GET | `/api/forecasts/summary?group=month\|week` | Sammanställning: senaste prognosen per kund, per artikel och period |
+| GET | `/api/forecasts/summary?group=month\|week` | Sammanställning: senaste prognosen per kund, per artikel och period, med förra versionen (`prevPeriods`, `periodTotals`, `change`) och gränserna (`rules`) |
 | GET/PATCH/DELETE | `/api/forecasts/:id` | Prognos med rader, godkänn (`status`) eller ta bort |
-| GET | `/api/orders?status=&q=` | Lista ordrar |
+| GET | `/api/orders?status=&q=` | Lista ordrar (dolt i gränssnittet) |
 | GET/PATCH/DELETE | `/api/orders/:id` | Läs, ändra status/fält, ta bort |
 | POST | `/api/orders` | Spara order (från torrkörning) |
 | POST | `/api/reset` | Töm testdata (kräver `ALLOW_RESET=true`) |
@@ -208,7 +210,7 @@ Sätt `BASIC_AUTH_USER` och `BASIC_AUTH_PASSWORD`. Då kräver hela sajten inlog
 
 ```
 client/                 React + Vite
-  src/pages/            Översikt, Filimport, Ordrar, Orderdetalj, Avvikelser, Prognoser, Kunder, Inställningar
+  src/pages/            Översikt, Filimport, Avvikelser, Prognoser, Kunder, Inställningar (Ordrar och Orderdetalj är dolda)
   src/components/       Delade komponenter och ikoner
   src/styles.css        Designtokens och layout (färger från skissen)
 server/

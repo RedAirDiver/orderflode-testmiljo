@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { STATUS, SEVERITY, FLOW, fmtNum } from '../lib.js';
+import { STATUS, SEVERITY, FLOW, fmtNum, fmtPeriod, fmtShort, fmtPct } from '../lib.js';
 import { IconUpload } from './Icons.jsx';
 
 export const StatusBadge = ({ status }) => (
@@ -85,6 +85,46 @@ export function IntakeChart({ intake, currentWeek, height = 190 }) {
   );
 }
 
+/**
+ * Senaste prognosen mot förra versionen per period. En stapel per version,
+ * förra versionen streckad. Klick på en period anropar onSelect.
+ */
+export function CompareChart({ periods, totals, showPrev = true, selected, onSelect, currentKey, height = 210, label }) {
+  const rows = periods.map((p) => ({ p, now: totals[p]?.now ?? 0, prev: totals[p]?.prev ?? 0 }));
+  const top = (r) => Math.max(r.now, showPrev ? r.prev : 0);
+  const max = Math.max(1, ...rows.map(top)) * 1.15;
+  if (!rows.length) return <div className="empty">Ingen prognosdata för perioden.</div>;
+  return (
+    <div className="cmp" role="group" aria-label={label}>
+      <div className="cmp-plot" style={{ height }}>
+        {rows.map((r) => {
+          const on = selected === r.p;
+          const diff = r.prev ? ((r.now - r.prev) / r.prev) * 100 : null;
+          const title = `${fmtPeriod(r.p)}: ${fmtNum(Math.round(r.now))} st${showPrev ? ` · förra ${fmtNum(Math.round(r.prev))} st${diff !== null ? ` (${fmtPct(diff, 0)})` : ''}` : ''}`;
+          const Tag = onSelect ? 'button' : 'div';
+          return (
+            <Tag key={r.p} type={onSelect ? 'button' : undefined} className={`cmp-col ${on ? 'on' : ''}`} onClick={onSelect ? () => onSelect(on ? null : r.p) : undefined} aria-pressed={onSelect ? on : undefined} title={title} aria-label={title}>
+              <span className="cmp-val">{r.now ? fmtShort(r.now) : ''}</span>
+              <span className="cmp-bars" style={{ height: `${(top(r) / max) * 100}%` }}>
+                {showPrev && <span className="cmp-bar prev" style={{ height: `${top(r) ? (r.prev / top(r)) * 100 : 0}%` }} />}
+                <span className="cmp-bar now" style={{ height: `${top(r) ? (r.now / top(r)) * 100 : 0}%` }} />
+              </span>
+            </Tag>
+          );
+        })}
+      </div>
+      <div className="cmp-x">
+        {rows.map((r) => <span key={r.p} className={r.p === currentKey ? 'now' : r.p === selected ? 'sel' : ''}>{fmtPeriod(r.p).replace(/ \d\d$/, '')}</span>)}
+      </div>
+      <div className="legend">
+        <span><i style={{ background: 'var(--brand)' }} />Senaste prognosen</span>
+        {showPrev && <span><i style={{ background: 'var(--brand-100)', border: '1.5px dashed var(--brand-400)' }} />Förra versionen</span>}
+        <span className="note">Antal enligt kundernas prognosfiler. Priser finns inte i filerna.</span>
+      </div>
+    </div>
+  );
+}
+
 /** Dra-och-släpp-yta för filer. */
 export function Dropzone({ onFiles, compact = false, children }) {
   const [over, setOver] = useState(false);
@@ -102,13 +142,13 @@ export function Dropzone({ onFiles, compact = false, children }) {
       {compact ? (
         <>
           <div className="icon-box"><IconUpload /></div>
-          <div className="txt"><strong>Dra hit ordrar eller prognoser</strong>PDF, Excel, CSV, XML, EDIFACT eller text</div>
+          <div className="txt"><strong>Dra hit prognosfiler</strong>PDF, Excel, CSV, XML, EDIFACT eller text</div>
           <button className="btn btn-primary" onClick={pick}>Välj filer</button>
         </>
       ) : (
         <>
           <div className="icon-box"><IconUpload size={22} /></div>
-          <h3>Dra och släpp ordrar eller prognoser här</h3>
+          <h3>Dra och släpp prognosfiler här</h3>
           <div className="or">eller</div>
           <button className="btn btn-primary" onClick={pick}>Välj filer på datorn</button>
           {children}

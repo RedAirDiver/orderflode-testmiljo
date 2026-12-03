@@ -1,19 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api } from './lib.js';
+import { api, openDeviations } from './lib.js';
 import { useImportQueue } from './useImportQueue.js';
-import { BrandMark, IconAlert, IconGrid, IconList, IconSettings, IconTrend, IconUpload, IconUsers } from './components/Icons.jsx';
+import { BrandMark, IconAlert, IconGrid, IconSettings, IconTrend, IconUpload, IconUsers } from './components/Icons.jsx';
 import { Toast } from './components/Shared.jsx';
 import Overview from './pages/Overview.jsx';
 import ImportPage from './pages/Import.jsx';
-import Orders from './pages/Orders.jsx';
-import OrderDetail from './pages/OrderDetail.jsx';
 import Deviations from './pages/Deviations.jsx';
 import Forecast from './pages/Forecast.jsx';
 import ForecastDetail from './pages/ForecastDetail.jsx';
 import Customers from './pages/Customers.jsx';
 import Settings from './pages/Settings.jsx';
 
-// Enkel hash-routing: #/ordrar?status=deviation, #/ordrar/<id>
+// Enkel hash-routing: #/avvikelser?id=<id>, #/prognoser/<id>
+// Ordersidorna är dolda i Prognosflöde. Servern har kvar orderstödet.
 function useRoute() {
   const read = () => {
     const [path, query = ''] = (window.location.hash.slice(1) || '/oversikt').split('?');
@@ -30,16 +29,17 @@ function useRoute() {
 
 const NAV = [
   { path: '/oversikt', label: 'Översikt', icon: IconGrid },
-  { path: '/ordrar', label: 'Ordrar', icon: IconList, count: 'orders' },
+  { path: '/import', label: 'Filimport', icon: IconUpload },
   { path: '/avvikelser', label: 'Avvikelser', icon: IconAlert, pill: 'deviations' },
   { path: '/prognoser', label: 'Prognoser', icon: IconTrend },
-  { path: '/import', label: 'Filimport', icon: IconUpload },
-  { path: '/kunder', label: 'Kunder', icon: IconUsers },
+  { path: '/kunder', label: 'Kunder', icon: IconUsers, count: 'customers' },
 ];
 
 export default function App() {
   const route = useRoute();
-  const [stats, setStats] = useState(null);
+  const [summary, setSummary] = useState(null);
+  const [forecasts, setForecasts] = useState(null);
+  const [loadError, setLoadError] = useState(null);
   const [health, setHealth] = useState(null);
   const [version, setVersion] = useState(0);
   const [toast, setToast] = useState('');
@@ -49,15 +49,23 @@ export default function App() {
   const queue = useImportQueue({ onImported: refresh });
 
   useEffect(() => { api.health().then(setHealth).catch((e) => setHealth({ ok: false, error: e.message })); }, []);
-  useEffect(() => { api.stats().then(setStats).catch(() => {}); }, [version, route.path]);
+  // Senaste prognosen per kund (per vecka) och alla inlästa prognosfiler
+  useEffect(() => {
+    Promise.all([api.forecastSummary('week'), api.forecasts()])
+      .then(([s, f]) => { setSummary(s); setForecasts(f); setLoadError(null); })
+      .catch((e) => setLoadError(e.message));
+  }, [version]);
 
-  const ctx = { stats, health, version, refresh, notify, queue, query: route.query };
+  // Gamla orderlänkar leder till översikten
+  useEffect(() => { if (route.parts[0] === 'ordrar') window.location.replace('#/oversikt'); }, [route.parts]);
+
+  const deviations = openDeviations(summary);
+  const ctx = { summary, forecasts, deviations, loadError, health, version, refresh, notify, queue, query: route.query };
   const [section, id] = route.parts;
 
   let page;
   switch (section) {
     case 'import': page = <ImportPage {...ctx} />; break;
-    case 'ordrar': page = id ? <OrderDetail id={id} {...ctx} /> : <Orders {...ctx} />; break;
     case 'avvikelser': page = <Deviations {...ctx} />; break;
     case 'prognoser': page = id ? <ForecastDetail id={id} {...ctx} /> : <Forecast {...ctx} />; break;
     case 'kunder': page = <Customers {...ctx} />; break;
@@ -65,13 +73,13 @@ export default function App() {
     default: page = <Overview {...ctx} />;
   }
 
-  const badge = { orders: stats?.totalOrders, deviations: stats?.deviations.orders };
+  const badge = { customers: summary?.customers.length, deviations: deviations.length };
   return (
     <div className="app">
       <aside className="sidebar">
         <a className="brand" href="#/oversikt">
           <BrandMark />
-          <div><div className="brand-name">ORDERFLÖDE</div><div className="brand-sub">IP Industriprodukter</div></div>
+          <div><div className="brand-name">PROGNOSFLÖDE</div><div className="brand-sub">IP Industriprodukter</div></div>
         </a>
         <nav className="nav">
           {NAV.map(({ path, label, icon: Icon, count, pill }) => (
@@ -92,7 +100,7 @@ export default function App() {
           </nav>
           <div className="user">
             <div className="avatar">IP</div>
-            <div><strong>[Användare]</strong><span>Orderadministration</span></div>
+            <div><strong>[Användare]</strong><span>Planering</span></div>
           </div>
         </div>
       </aside>

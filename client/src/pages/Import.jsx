@@ -1,57 +1,54 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api, fmtDate, fmtNum, fmtSize, go } from '../lib.js';
-import { SeverityBadge } from '../components/Shared.jsx';
-import { Dropzone } from '../components/Shared.jsx';
+import { api, fmtDate, fmtNum, fmtPct, fmtPeriod, fmtSize, go, fileChangePct } from '../lib.js';
+import { Dropzone, SeverityBadge } from '../components/Shared.jsx';
 import { IconFile, IconX } from '../components/Icons.jsx';
-import { summary } from './Overview.jsx';
+import { STEPS, currentStep, itemProgress } from '../useImportQueue.js';
+import { resultSummary } from './Overview.jsx';
+import { FcStatusBadge } from './Forecast.jsx';
 
-const STEP_LABELS = { read: 'Läser', format: 'Format', extract: 'Extraherar', match: 'Matchar', validate: 'Validerar' };
-const PASTE_EXAMPLE = `Ordernummer: 40-2199
-Kund: Testkund AB
-Orderdatum: 2026-11-27
-Leveransdatum: 2026-12-18
+const STEP_LABELS = { read: 'Läser', format: 'Format', extract: 'Extraherar', match: 'Matchar', validate: 'Jämför' };
+const STEP_LONG = {
+  read: 'läser in filen',
+  format: 'identifierar format och avsändare',
+  extract: 'extraherar prognosrader',
+  match: 'matchar kund och artiklar',
+  validate: 'jämför med kundens förra prognos',
+};
+// Exempelfilerna i samples/ innehåller även ordrar. Här används bara prognoserna,
+// plus en fil som inte går att tolka.
+const SAMPLE_RE = /prognos|forecast|leveransplan|\.dwg$/i;
+const RANK = { high: 0, medium: 1, low: 2 };
 
-IP-10432   Svetsad konsol S355   10 st   1 250,00
-IP-41260   Fräst lagerhus         4 st   1 120,00`;
-
-export default function ImportPage({ queue, notify, refresh }) {
+export default function ImportPage({ queue, notify, refresh, forecasts }) {
   const { items, options, setOptions } = queue;
   const [tab, setTab] = useState('files');
   const [paste, setPaste] = useState({ content: '', name: '', format: 'auto' });
   const [selected, setSelected] = useState(null);
-  const [customers, setCustomers] = useState([]);
   const [loadingSamples, setLoadingSamples] = useState(false);
+  const [, setTick] = useState(0);
 
-  useEffect(() => {
-    Promise.all([api.orders({ limit: 1000 }).catch(() => []), api.forecasts().catch(() => [])])
-      .then(([os, fs]) => setCustomers([...new Set([...os, ...fs].map((o) => o.customer).filter(Boolean))].sort()));
-  }, []);
+  const customers = useMemo(() => [...new Set((forecasts ?? []).map((f) => f.customer).filter(Boolean))].sort(), [forecasts]);
+  const running = items.some((i) => i.state === 'running' || i.state === 'queued');
 
-  // Välj senast klara fil automatiskt
+  // Räkna om förlopp och tid kvar medan kön arbetar
   useEffect(() => {
-    const last = [...items].reverse().find((i) => i.result?.orders?.length || i.result?.forecasts?.length);
+    if (!running) return undefined;
+    const t = setInterval(() => setTick((n) => n + 1), 400);
+    return () => clearInterval(t);
+  }, [running]);
+
+  // Välj senast klara prognos automatiskt
+  useEffect(() => {
+    const last = [...items].reverse().find((i) => i.result?.forecasts?.length || i.result?.orders?.length);
     if (last && (!selected || !items.some((i) => i.id === selected.itemId))) setSelected({ itemId: last.id, index: 0 });
   }, [items]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const totals = useMemo(() => {
-    const finished = items.filter((i) => ['done', 'stopped', 'error'].includes(i.state));
-    const orders = items.flatMap((i) => [...(i.result?.orders ?? []), ...(i.result?.forecasts ?? [])]);
-    return {
-      total: items.length,
-      finished: finished.length,
-      done: items.filter((i) => i.state === 'done').length,
-      failed: items.filter((i) => ['stopped', 'error'].includes(i.state)).length,
-      running: items.filter((i) => i.state === 'running').length,
-      queued: items.filter((i) => i.state === 'queued').length,
-      lines: orders.reduce((n, o) => n + o.lines.length, 0),
-      warnings: orders.reduce((n, o) => n + o.warnings.filter((w) => w.severity !== 'low').length, 0),
-    };
-  }, [items]);
+  const run = runState(items); // räknas om vid varje tick medan kön arbetar
 
   async function trySamples() {
     setLoadingSamples(true);
     try {
-      const names = await api.samples();
+      const names = (await api.samples()).filter((n) => SAMPLE_RE.test(n));
       const files = await Promise.all(names.map(async (n) => {
         const blob = await fetch(`/samples/${encodeURIComponent(n)}`).then((r) => r.blob());
         return new File([blob], n, { type: blob.type });
@@ -72,7 +69,6 @@ export default function ImportPage({ queue, notify, refresh }) {
   }
 
   const sel = items.find((i) => i.id === selected?.itemId);
-  const order = sel?.result?.orders?.[selected.index] ?? sel?.result?.forecasts?.[selected.index];
 
   return (
     <>
@@ -80,15 +76,15 @@ export default function ImportPage({ queue, notify, refresh }) {
         <div>
           <a className="back" href="#/oversikt">← Översikt</a>
           <h1>Filimport och tolkning</h1>
-          <p>Släpp ordrar eller kundprognoser i valfritt format, eller klistra in text. Prognoser (leveransplaner) känns igen automatiskt, sammanställs under Prognoser och jämförs med kundens förra prognos.</p>
+          <p>Släpp kundernas prognosfiler i valfritt format. Varje fil läses, tolkas till prognosrader per artikel och period, matchas mot kunden och jämförs med kundens förra prognos.</p>
         </div>
         <button className="btn" onClick={trySamples} disabled={loadingSamples}>{loadingSamples ? 'Hämtar…' : 'Prova med exempelfiler'}</button>
       </div>
 
       <div className="grid grid-import">
         <div className="stack">
-          <div className="card" style={{ padding: tab === 'files' ? 0 : undefined, border: tab === 'files' ? 0 : undefined, background: tab === 'files' ? 'transparent' : undefined, boxShadow: 'none' }}>
-            <div className="tabs" style={{ padding: tab === 'files' ? '0 4px' : 0 }}>
+          <div>
+            <div className="tabs" style={{ padding: '0 4px' }}>
               <button className={tab === 'files' ? 'on' : ''} onClick={() => setTab('files')}>Filer</button>
               <button className={tab === 'paste' ? 'on' : ''} onClick={() => setTab('paste')}>Klistra in text</button>
             </div>
@@ -97,10 +93,10 @@ export default function ImportPage({ queue, notify, refresh }) {
                 <div className="chips">{['PDF', 'EXCEL', 'CSV', 'XML', 'EDIFACT', 'TEXT'].map((c) => <span className="chip" key={c}>{c}</span>)}</div>
               </Dropzone>
             ) : (
-              <form className="stack" onSubmit={submitPaste} style={{ gap: 12 }}>
+              <form className="card stack" onSubmit={submitPaste} style={{ gap: 12 }}>
                 <label className="field">
-                  Text att tolka (XML, EDIFACT, CSV eller fritext från t.ex. e-post)
-                  <textarea value={paste.content} onChange={(e) => setPaste({ ...paste, content: e.target.value })} placeholder={PASTE_EXAMPLE} spellCheck={false} />
+                  Text att tolka (XML, CSV eller text från t.ex. e-post)
+                  <textarea value={paste.content} onChange={(e) => setPaste({ ...paste, content: e.target.value })} placeholder="Klistra in prognosen här" spellCheck={false} />
                 </label>
                 <div className="options">
                   <label className="field">Namn i kön
@@ -110,34 +106,31 @@ export default function ImportPage({ queue, notify, refresh }) {
                     <select value={paste.format} onChange={(e) => setPaste({ ...paste, format: e.target.value })}>
                       <option value="auto">Identifiera automatiskt</option>
                       <option value="xml">XML</option>
-                      <option value="edifact">EDIFACT</option>
                       <option value="csv">CSV / TSV</option>
                       <option value="text">Fritext</option>
                     </select>
                   </label>
                   <div className="field" style={{ justifyContent: 'flex-end' }}>
                     <span className="sr-only">Tolka</span>
-                    <div style={{ display: 'flex', gap: 8 }}>
-                      <button type="button" className="btn" onClick={() => setPaste({ ...paste, content: PASTE_EXAMPLE })}>Exempel</button>
-                      <button className="btn btn-primary" style={{ flex: 1 }} disabled={!paste.content.trim()}>Tolka text</button>
-                    </div>
+                    <button className="btn btn-primary" disabled={!paste.content.trim()}>Tolka text</button>
                   </div>
                 </div>
               </form>
             )}
           </div>
 
+          {items.length > 0 && <RunProgress run={run} />}
+
           <div className="options">
+            <label className="field">Kund
+              <input list="customer-list" value={options.customer} onChange={(e) => setOptions({ ...options, customer: e.target.value })} placeholder="Identifiera automatiskt" />
+              <datalist id="customer-list">{customers.map((c) => <option key={c} value={c} />)}</datalist>
+            </label>
             <label className="field">Dokumenttyp
               <select value={options.kind} onChange={(e) => setOptions({ ...options, kind: e.target.value })}>
                 <option value="auto">Identifiera automatiskt</option>
                 <option value="forecast">Prognos / leveransplan</option>
-                <option value="order">Order</option>
               </select>
-            </label>
-            <label className="field">Kund
-              <input list="customer-list" value={options.customer} onChange={(e) => setOptions({ ...options, customer: e.target.value })} placeholder="Identifiera automatiskt" />
-              <datalist id="customer-list">{customers.map((c) => <option key={c} value={c} />)}</datalist>
             </label>
             <label className="field">Tolkningsmall
               <select value={options.format} onChange={(e) => setOptions({ ...options, format: e.target.value })}>
@@ -152,7 +145,7 @@ export default function ImportPage({ queue, notify, refresh }) {
             </label>
             <label className="field">Efter tolkning
               <select value={options.mode} onChange={(e) => setOptions({ ...options, mode: e.target.value })}>
-                <option value="review">Skicka till kontroll</option>
+                <option value="review">Spara och skicka till kontroll</option>
                 <option value="dryrun">Torrkörning – spara inte</option>
               </select>
             </label>
@@ -160,79 +153,165 @@ export default function ImportPage({ queue, notify, refresh }) {
 
           <div className="card">
             <div className="card-head">
-              <h2>Tolkningskö <span className="meta" style={{ fontWeight: 400, marginLeft: 8 }}>{totals.running} pågår · {totals.queued} i kö · {totals.done} klara</span></h2>
-              {totals.finished > 0 && <button className="link-btn" onClick={queue.clearDone}>Rensa klara</button>}
+              <h2>Tolkningskö <span className="meta" style={{ fontWeight: 400, marginLeft: 8 }}>{run.active} pågår · {run.queued} i kö · {run.done} klara</span></h2>
+              {run.finished > 0 && <button className="link-btn" onClick={queue.clearDone}>Rensa klara</button>}
             </div>
-            {items.length === 0 && <div className="empty">Kön är tom. Släpp filer ovan, klistra in text eller prova med exempelfiler.</div>}
-            {items.map((it) => {
-              const bad = ['stopped', 'error'].includes(it.state);
-              return (
-                <div className="queue-item" key={it.id}>
-                  <div className={`file-icon ${bad ? 'bad' : ''}`}><IconFile size={16} />{it.label}</div>
-                  <div style={{ minWidth: 0 }}>
-                    <div className="q-top">
-                      <span className="q-name" title={it.name}>{it.name}</span>
-                      <span className="q-size">{fmtSize(it.size)}</span>
-                      <span className={`q-state ${bad ? 'bad' : it.state === 'done' ? '' : 'wait'}`}>
-                        {{ queued: 'I kö', running: 'Tolkar…', done: 'Klar', stopped: 'Stoppad', error: 'Fel' }[it.state]}
-                      </span>
-                    </div>
-                    <div className="steps">
-                      {Object.entries(STEP_LABELS).map(([k, label]) => <span key={k} className={`step ${it.steps[k] ?? ''}`}>{label}</span>)}
-                    </div>
-                    <div className={`q-msg ${bad ? 'bad' : ''}`}>
-                      {it.state === 'error' ? it.error : summary(it.result)}
-                      {it.result && !it.result.saved && it.state === 'done' && ' · torrkörning, ej sparad'}
-                    </div>
-                  </div>
-                  <div className="q-actions">
-                    {it.state === 'done' && <button className={`btn btn-sm ${selected?.itemId === it.id ? 'btn-primary' : ''}`} onClick={() => setSelected({ itemId: it.id, index: 0 })}>Visa resultat</button>}
-                    {bad && <button className="btn btn-sm btn-warn" onClick={() => notify('Manuell hantering: filen sparas inte. Lägg upp ordern för hand eller justera tolkningsmallen.')}>Manuell hantering</button>}
-                    {it.state !== 'running' && <button className="btn btn-icon" aria-label={`Ta bort ${it.name} från kön`} onClick={() => queue.remove(it.id)}><IconX size={14} /></button>}
-                  </div>
-                </div>
-              );
-            })}
+            {items.length === 0 && <div className="empty">Inga filer ännu. Släpp en prognosfil ovan för att starta tolkningen.</div>}
+            {items.map((it) => <QueueItem key={it.id} it={it} selected={selected?.itemId === it.id} onSelect={() => setSelected({ itemId: it.id, index: 0 })} onRemove={() => queue.remove(it.id)} notify={notify} />)}
           </div>
-          <p className="foot-note">Filerna tolkas på servern och lagras i testmiljöns databas. Använd endast testdata.</p>
+          <p className="foot-note">Filerna tolkas på servern och sparas i testmiljöns databas. Använd endast testdata.</p>
         </div>
 
         <div className="stack">
           <div className="card">
             <div className="card-head"><h2>Den här importen</h2></div>
-            <div className="summary-total"><span>Totalt</span><strong>{totals.total ? Math.round((totals.finished / totals.total) * 100) : 0} %</strong></div>
-            <div className="progress"><span style={{ width: `${totals.total ? (totals.finished / totals.total) * 100 : 0}%` }} /></div>
             <div className="mini-stats">
-              <div className="mini-stat"><div className="l">Filer klara</div><div className="v">{totals.done} / {totals.total}</div></div>
-              <div className="mini-stat"><div className="l">Rader</div><div className="v">{fmtNum(totals.lines)}</div></div>
-              <div className="mini-stat"><div className="l">Avvikelser</div><div className={`v ${totals.warnings ? 'danger' : ''}`}>{totals.warnings}</div></div>
-              <div className="mini-stat"><div className="l">Kunde inte tolkas</div><div className="v">{totals.failed}</div></div>
+              <div className="mini-stat"><div className="l">Filer klara</div><div className="v">{run.done} / {run.total}</div></div>
+              <div className="mini-stat"><div className="l">Prognosrader</div><div className="v">{fmtNum(run.lines)}</div></div>
+              <div className="mini-stat"><div className="l">Avvikelser</div><div className={`v ${run.warnings ? 'danger' : ''}`}>{run.warnings}</div></div>
+              <div className="mini-stat"><div className="l">Kunde inte tolkas</div><div className="v">{run.failed}</div></div>
             </div>
           </div>
-
-          <ResultPanel item={sel} index={selected?.index ?? 0} order={order} onIndex={(index) => setSelected({ ...selected, index })} queue={queue} notify={notify} refresh={refresh} />
+          <ResultPanel item={sel} index={selected?.index ?? 0} onIndex={(index) => setSelected({ ...selected, index })} queue={queue} notify={notify} refresh={refresh} />
         </div>
       </div>
     </>
   );
 }
 
-function ResultPanel({ item, index, order, onIndex, queue, notify, refresh }) {
-  const [busy, setBusy] = useState(false);
-  if (!item || !order) {
-    return <div className="card"><div className="card-head"><h2>Tolkat resultat</h2></div><div className="empty">Välj ”Visa resultat” på en fil i kön.</div></div>;
+/** Samlat förlopp för hela kön. */
+function runState(items) {
+  const finished = items.filter((i) => ['done', 'stopped', 'error'].includes(i.state));
+  const results = items.flatMap((i) => i.result?.forecasts ?? []);
+  const durations = finished.filter((i) => i.startedAt && i.finishedAt).map((i) => i.finishedAt - i.startedAt);
+  const avgMs = durations.length ? durations.reduce((a, b) => a + b, 0) / durations.length : null;
+  // Filen som tolkas just nu: stegen ger en grov nivå, tiden mot snittet en jämnare
+  const progressOf = (it) => {
+    const base = itemProgress(it);
+    if (it.state !== 'running' || !avgMs || !it.startedAt) return base;
+    return Math.max(base, Math.min(0.95, (Date.now() - it.startedAt) / avgMs));
+  };
+  const overall = items.length ? items.reduce((n, it) => n + progressOf(it), 0) / items.length : 0;
+  const current = items.find((i) => i.state === 'running');
+  const queued = items.filter((i) => i.state === 'queued').length;
+  let etaSec = null;
+  if (avgMs && (current || queued)) {
+    const left = (current ? Math.max(0, avgMs - (Date.now() - (current.startedAt ?? Date.now()))) : 0) + queued * avgMs;
+    etaSec = Math.max(1, Math.round(left / 1000));
   }
-  if (item.result.kind === 'forecast') return <ForecastResult item={item} index={index} forecast={order} onIndex={onIndex} />;
-  const orders = item.result.orders;
+  return {
+    total: items.length,
+    finished: finished.length,
+    done: items.filter((i) => i.state === 'done').length,
+    failed: items.filter((i) => ['stopped', 'error'].includes(i.state)).length,
+    active: current ? 1 : 0,
+    queued,
+    running: Boolean(current || queued),
+    pct: Math.round(overall * 100),
+    current,
+    currentStep: current ? STEPS[currentStep(current) ?? 0] : null,
+    etaSec,
+    lines: results.reduce((n, f) => n + f.lines.length, 0),
+    warnings: results.reduce((n, f) => n + f.warnings.filter((w) => w.severity !== 'low').length, 0),
+  };
+}
 
-  async function createOrder() {
+function RunProgress({ run }) {
+  const eta = run.etaSec === null ? 'beräknar tid kvar…' : run.etaSec < 60 ? `cirka ${run.etaSec} s kvar` : `cirka ${Math.ceil(run.etaSec / 60)} min kvar`;
+  return (
+    <section className={`card run ${run.running ? '' : 'run-done'}`} aria-label="Tolkningens förlopp">
+      <div className="run-head">
+        <h2>{run.running ? 'Tolkning pågår' : 'Tolkningen är klar'}</h2>
+        <span className="muted">{run.finished} av {run.total} filer klara</span>
+        <span className="run-pct">{run.pct} %</span>
+      </div>
+      <div className="run-bar" role="progressbar" aria-label="Tolkning av alla filer" aria-valuemin={0} aria-valuemax={100} aria-valuenow={run.pct}>
+        <span style={{ width: `${run.pct}%` }} />
+      </div>
+      <div className="run-foot" aria-live="polite">
+        {run.running ? (
+          <>
+            <span>{run.current ? <>Nu: <strong>{run.current.name}</strong> – {STEP_LONG[run.currentStep]}</> : 'Väntar på ledig tolkare'}</span>
+            <span className="muted run-eta">{eta}</span>
+          </>
+        ) : (
+          <span>{run.done} {run.done === 1 ? 'fil tolkad' : 'filer tolkade'} · {fmtNum(run.lines)} prognosrader · {run.warnings} avvikelser{run.failed ? ` · ${run.failed} kunde inte tolkas` : ''}</span>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function QueueItem({ it, selected, onSelect, onRemove, notify }) {
+  const bad = ['stopped', 'error'].includes(it.state);
+  const pct = Math.round(itemProgress(it) * 100);
+  const cur = currentStep(it);
+  const note = it.state === 'error' ? it.error
+    : it.state === 'queued' ? 'Väntar på ledig tolkare'
+      : it.state === 'running' ? `${STEP_LABELS[STEPS[cur ?? 0]]} – ${STEP_LONG[STEPS[cur ?? 0]]}`
+        : resultSummary(it.result) + (it.result && !it.result.saved && it.state === 'done' ? ' · torrkörning, ej sparad' : '');
+  return (
+    <div className="queue-item">
+      <div className={`file-icon ${bad ? 'bad' : ''}`}><IconFile size={16} />{it.label}</div>
+      <div style={{ minWidth: 0 }}>
+        <div className="q-top">
+          <span className="q-name" title={it.name}>{it.name}</span>
+          <span className="q-size">{fmtSize(it.size)}</span>
+          <span className={`q-state ${bad ? 'bad' : it.state === 'queued' ? 'wait' : ''}`}>
+            {{ queued: 'I kö', running: `${pct} %`, done: 'Klar', stopped: 'Stoppad', error: 'Fel' }[it.state]}
+          </span>
+        </div>
+        <div className="q-bar" role="progressbar" aria-label={`Tolkning av ${it.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+          <span className={bad ? 'bad' : it.state === 'done' ? 'done' : ''} style={{ width: `${pct}%` }} />
+        </div>
+        <div className="q-steps">
+          {STEPS.map((k) => <span key={k} className={`q-step ${it.steps[k] ?? ''}`}>{STEP_LABELS[k]}</span>)}
+        </div>
+        <div className={`q-msg ${bad ? 'bad' : ''}`}>{note}</div>
+      </div>
+      <div className="q-actions">
+        {it.state === 'done' && <button className={`btn btn-sm ${selected ? 'btn-selected' : ''}`} aria-pressed={selected} onClick={onSelect}>Visa resultat</button>}
+        {bad && <button className="btn btn-sm btn-warn" onClick={() => notify('Filen sparas inte. Lägg in prognosen för hand eller välj en annan tolkningsmall.')}>Manuell hantering</button>}
+        {it.state !== 'running' && <button className="btn btn-icon" aria-label={`Ta bort ${it.name} från kön`} onClick={onRemove}><IconX size={14} /></button>}
+      </div>
+    </div>
+  );
+}
+
+function ResultPanel({ item, index, onIndex, queue, notify, refresh }) {
+  const [busy, setBusy] = useState(false);
+  const f = item?.result?.forecasts?.[index];
+  if (!item || !item.result) {
+    return <div className="card"><div className="card-head"><h2>Tolkat resultat</h2></div><div className="empty">Välj en färdig fil i kön för att se prognosraderna som tolkades ur den.</div></div>;
+  }
+  if (!f) {
+    return (
+      <div className="card">
+        <div className="card-head"><h2>Tolkat resultat</h2></div>
+        <div className="muted" style={{ fontSize: 12 }}>{item.name}</div>
+        <div className="alert alert-info" style={{ marginTop: 10 }}>{resultSummary(item.result)}</div>
+      </div>
+    );
+  }
+  const list = item.result.forecasts;
+  const cmp = f.totals?.comparison;
+  const changes = new Map((cmp?.changes ?? []).map((c) => [c.sku, c]));
+  const pct = fileChangePct(f);
+  // Gruppera rader per artikel
+  const arts = [];
+  for (const l of f.lines) {
+    const last = arts.at(-1);
+    if (last && last.sku === l.sku && last.site === l.site) last.rows.push(l);
+    else arts.push({ sku: l.sku, site: l.site, description: l.description, unit: l.unit, rows: [l] });
+  }
+  const isNew = (sku) => cmp?.newSkus?.includes(sku);
+
+  async function approve() {
     setBusy(true);
     try {
-      const saved = order.id
-        ? await api.updateOrder(order.id, { status: 'confirmed' })
-        : await api.createOrder({ ...order, status: order.warnings.length ? 'deviation' : 'confirmed' });
-      queue.updateResultOrder(item.id, index, { id: saved.id, status: saved.status });
-      notify(saved.status === 'confirmed' ? `Order ${order.orderNumber ?? ''} bekräftad` : 'Ordern sparades med avvikelser');
+      const saved = await api.updateForecast(f.id, { status: 'approved' });
+      queue.updateResultForecast(item.id, index, { status: saved.status });
+      notify(`Prognosen från ${f.customer ?? 'kunden'} är godkänd`);
       refresh();
     } catch (e) {
       notify(e.message);
@@ -243,64 +322,8 @@ function ResultPanel({ item, index, order, onIndex, queue, notify, refresh }) {
 
   return (
     <div className="card">
-      <div className="card-head" style={{ marginBottom: 4 }}><h2>Tolkat resultat</h2></div>
-      <div className="muted" style={{ fontSize: 12 }}>{item.name}</div>
-      {orders.length > 1 && (
-        <div className="filter-chips" style={{ marginTop: 10 }}>
-          {orders.map((o, i) => <button key={i} className={i === index ? 'on' : ''} onClick={() => onIndex(i)}>{o.orderNumber ?? `Order ${i + 1}`}</button>)}
-        </div>
-      )}
-      <div className="result-tags">
-        <span className="tag">Kund: {order.customer ?? 'okänd'}</span>
-        <span className="tag">Ordernr: {order.orderNumber ?? 'saknas'}</span>
-        {order.reference && <span className="tag">Ref: {order.reference}</span>}
-        {order.deliveryDate && <span className="tag">Lev: {fmtDate(order.deliveryDate)}</span>}
-      </div>
-      {order.warnings.length > 0 && (
-        <div className="alert alert-error" style={{ marginTop: 10, fontSize: 12 }}>
-          {order.warnings.map((w, i) => <div key={i}>• {w.message}</div>)}
-        </div>
-      )}
-      <div className="result-lines">
-        {order.lines.map((l) => (
-          <div className="result-line" key={l.lineNo}>
-            <span className="n">{l.lineNo}</span>
-            <div>
-              <strong>{l.sku ?? '–'}</strong>
-              <div>{l.description}</div>
-              <div className="d">{fmtNum(l.quantity)} st{l.unitPrice !== null ? ` · ${fmtNum(l.unitPrice)} kr` : ''}{l.deliveryDate ? ` · lev. ${fmtDate(l.deliveryDate)}` : ''}</div>
-            </div>
-            <span className={`badge ${l.flags?.length ? 'flag-bad' : 'flag-ok'}`}>{l.flags?.length ? l.flags[0] : 'Matchad'}</span>
-          </div>
-        ))}
-      </div>
-      <div className="button-row">
-        <button className="btn btn-primary" onClick={createOrder} disabled={busy || order.status === 'confirmed'}>
-          {order.status === 'confirmed' ? 'Order skapad' : 'Skapa order'}
-        </button>
-        {order.id
-          ? <button className="btn" onClick={() => go(`/ordrar/${order.id}`)}>{order.warnings.length ? 'Granska avvikelser' : 'Öppna order'}</button>
-          : <button className="btn" disabled title="Torrkörning – ordern är inte sparad">Granska avvikelser</button>}
-      </div>
-    </div>
-  );
-}
-
-const RANK = { high: 0, medium: 1, low: 2 };
-
-function ForecastResult({ item, index, forecast: f, onIndex }) {
-  const list = item.result.forecasts;
-  // Gruppera rader per artikel för förhandsvisning
-  const arts = [];
-  for (const l of f.lines) {
-    const last = arts.at(-1);
-    if (last && last.sku === l.sku && last.site === l.site) last.rows.push(l);
-    else arts.push({ sku: l.sku, site: l.site, description: l.description, unit: l.unit, rows: [l] });
-  }
-  return (
-    <div className="card">
-      <div className="card-head" style={{ marginBottom: 4 }}><h2>Tolkad prognos</h2></div>
-      <div className="muted" style={{ fontSize: 12 }}>{item.name}</div>
+      <div className="card-head" style={{ marginBottom: 4 }}><h2>Tolkat resultat</h2>{f.status && <FcStatusBadge status={f.status} />}</div>
+      <div className="muted" style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</div>
       {list.length > 1 && (
         <div className="filter-chips" style={{ marginTop: 10 }}>
           {list.map((x, i) => <button key={i} className={i === index ? 'on' : ''} onClick={() => onIndex(i)}>{x.customer ?? `Prognos ${i + 1}`}</button>)}
@@ -308,11 +331,9 @@ function ForecastResult({ item, index, forecast: f, onIndex }) {
       )}
       <div className="result-tags">
         <span className="tag">Kund: {f.customer ?? 'okänd'}</span>
-        {f.customerNumber && <span className="tag">Kundnr: {f.customerNumber}</span>}
-        {f.supplierNumber && <span className="tag">Vårt lev.nr: {f.supplierNumber}</span>}
-        <span className="tag">Prognosdatum: {fmtDate(f.forecastDate, { year: true })}</span>
+        <span className="tag">Period: {fmtDate(f.totals.from)} – {fmtDate(f.totals.to, { year: true })}</span>
         <span className="tag">{fmtNum(f.totals.articles)} artiklar · {fmtNum(f.totals.rows)} rader</span>
-        <span className="tag">{fmtDate(f.totals.from)} – {fmtDate(f.totals.to, { year: true })}</span>
+        <span className="tag">{cmp ? `Mot förra (${fmtDate(cmp.previousDate, { year: true })}): ${fmtPct(pct, 0)}` : 'Ingen förra prognos'}</span>
       </div>
       {f.warnings.length > 0 && (
         <div className="dev-list" style={{ marginTop: 12 }}>
@@ -323,25 +344,29 @@ function ForecastResult({ item, index, forecast: f, onIndex }) {
       )}
       <div className="result-lines" style={{ maxHeight: 420, overflow: 'auto' }}>
         {arts.slice(0, 60).map((a, i) => {
-          const flags = [...new Set(a.rows.flatMap((r) => r.flags))];
+          const c = changes.get(a.sku);
+          const flag = isNew(a.sku) ? { text: 'Ny artikel', cls: 'flag-bad' }
+            : c ? { text: `${c.pct === null ? '' : fmtPct(c.pct, 0)} ${c.month ? `(${fmtPeriod(c.month)})` : ''}`.trim(), cls: Math.abs(c.pct ?? 100) >= 30 ? 'sev-high' : 'flag-bad' }
+              : cmp ? { text: 'Inom tolerans', cls: 'flag-ok' } : null;
           return (
             <div className="fc-result-art" key={i}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                <div><strong>{a.sku}</strong> {a.description && <span className="muted">{a.description}</span>}{a.site && <div className="muted" style={{ fontSize: 11 }}>{a.site}</div>}</div>
-                <strong style={{ whiteSpace: 'nowrap' }}>{fmtNum(a.rows.reduce((n, r) => n + (r.quantity ?? 0), 0))} {a.unit.toLowerCase()}</strong>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
+                <div style={{ minWidth: 0 }}><strong>{a.sku}</strong> {a.description && <span className="muted">{a.description}</span>}{a.site && <div className="muted" style={{ fontSize: 11 }}>{a.site}</div>}</div>
+                {flag && <span className={`badge ${flag.cls}`}>{flag.text}</span>}
               </div>
-              <div className="rows">{a.rows.slice(0, 8).map((r) => `${fmtDate(r.date)}: ${fmtNum(r.quantity)}`).join(' · ')}{a.rows.length > 8 ? ` · +${a.rows.length - 8} till` : ''}</div>
-              {flags.length > 0 && <div style={{ marginTop: 4 }}>{flags.slice(0, 4).map((fl) => <span key={fl} className="badge flag-bad" style={{ marginRight: 4 }}>{fl}</span>)}</div>}
+              <div className="rows">{fmtNum(a.rows.reduce((n, r) => n + (r.quantity ?? 0), 0))} {a.unit.toLowerCase()} · {a.rows.slice(0, 6).map((r) => `${fmtDate(r.date)}: ${fmtNum(r.quantity)}`).join(' · ')}{a.rows.length > 6 ? ` · +${a.rows.length - 6} till` : ''}</div>
             </div>
           );
         })}
         {arts.length > 60 && <div className="muted" style={{ fontSize: 12, paddingTop: 8 }}>+ {arts.length - 60} artiklar till</div>}
       </div>
       <div className="button-row">
-        {f.id
-          ? <button className="btn btn-primary" onClick={() => go(`/prognoser/${f.id}`)}>Granska prognos</button>
-          : <button className="btn btn-primary" disabled title="Torrkörning – prognosen är inte sparad">Granska prognos</button>}
-        <button className="btn" onClick={() => go('/prognoser')}>Sammanställning</button>
+        <button className="btn btn-primary" onClick={approve} disabled={!f.id || busy || f.status === 'approved'} title={f.id ? undefined : 'Torrkörning – prognosen är inte sparad'}>
+          {f.status === 'approved' ? 'Prognosen är godkänd' : 'Godkänn prognosen'}
+        </button>
+        <button className="btn" disabled={!f.id} onClick={() => go(f.warnings.some((w) => w.severity !== 'low') ? `/avvikelser?forecast=${f.id}` : `/prognoser/${f.id}`)}>
+          {f.warnings.some((w) => w.severity !== 'low') ? 'Granska avvikelser' : 'Öppna prognosen'}
+        </button>
       </div>
     </div>
   );

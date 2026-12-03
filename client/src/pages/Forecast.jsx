@@ -1,26 +1,37 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api, fmtDate, fmtNum, fmtPeriod, FC_STATUS, SEVERITY } from '../lib.js';
-import { IntakeChart, Kpi, SeverityBadge } from '../components/Shared.jsx';
+import { api, fmtDate, fmtNum, fmtPct, fmtPeriod, fmtShort, fmtSpan, go, isoWeekKeyOf, FC_STATUS } from '../lib.js';
+import { CompareChart, Kpi } from '../components/Shared.jsx';
 import { IconSearch, IconUpload } from '../components/Icons.jsx';
 
 export const FcStatusBadge = ({ status }) => <span className={`badge ${FC_STATUS[status]?.cls ?? ''}`}>{FC_STATUS[status]?.label ?? status}</span>;
 
 const PAGE = 120;
 
-export default function Forecast({ stats, version }) {
-  const [group, setGroup] = useState('month');
+export default function Forecast({ version, query }) {
+  const [group, setGroup] = useState('week');
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
+  const [showPrev, setShowPrev] = useState(true);
+  const [period, setPeriod] = useState(null);
   const [customer, setCustomer] = useState('');
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(query?.q ?? '');
   const [onlyDev, setOnlyDev] = useState(false);
   const [onlyShared, setOnlyShared] = useState(false);
   const [limit, setLimit] = useState(PAGE);
-  const [sev, setSev] = useState('');
 
   useEffect(() => {
     api.forecastSummary(group).then((d) => { setData(d); setError(null); }).catch((e) => setError(e.message));
   }, [group, version]);
+  useEffect(() => { setPeriod(null); }, [group]);
+
+  // Diagrammet visar perioderna från och med nu
+  const nowKey = group === 'week' ? isoWeekKeyOf(new Date()) : new Date().toISOString().slice(0, 7);
+  const chartPeriods = useMemo(() => {
+    if (!data) return [];
+    const max = group === 'week' ? 26 : 18;
+    const ahead = data.periods.filter((p) => p >= nowKey);
+    return ahead.length ? ahead.slice(0, max) : data.periods.slice(-max);
+  }, [data, group, nowKey]);
 
   const rows = useMemo(() => {
     if (!data) return [];
@@ -44,16 +55,17 @@ export default function Forecast({ stats, version }) {
     return t;
   }, [rows]);
 
-  const devs = (data?.deviations ?? []).filter((d) => !sev || d.severity === sev);
+  const horizon = chartPeriods.reduce((n, p) => n + (data?.periodTotals[p]?.now ?? 0), 0);
+  const change = data?.totals.change;
 
   return (
     <>
       <div className="page-head">
         <div>
           <h1>Prognoser</h1>
-          <p>Sammanställning av kundernas senaste prognoser per artikel och period. Varje ny prognos jämförs med kundens förra – ändringar, försenade rader och kort varsel flaggas som avvikelser.</p>
+          <p>Kundernas senaste prognoser jämförda med förra versionen. Klicka på en stapel för att se vilka kunder och artiklar som ändrats.</p>
         </div>
-        <a className="btn btn-primary" href="#/import"><IconUpload size={16} /> Importera prognoser</a>
+        <a className="btn btn-primary" href="#/import"><IconUpload size={16} /> Importera prognosfiler</a>
       </div>
 
       {error && <div className="alert alert-error" style={{ marginBottom: 16 }}>Kunde inte hämta prognoser: {error}</div>}
@@ -61,33 +73,50 @@ export default function Forecast({ stats, version }) {
         <div className="card empty">Inga prognoser inlästa ännu. Gå till <a href="#/import">Filimport</a> och släpp kundernas prognosfiler (XML, Excel eller PDF).</div>
       ) : (
         <div className="stack">
-          <div className="grid grid-4">
-            <Kpi label="Kunder med prognos" value={data.totals.customers} sub={`${data.totals.forecasts} prognoser inlästa`} />
+          <div className="grid grid-kpi">
+            <Kpi label={`Samlad prognos ${fmtSpan(chartPeriods[0], chartPeriods.at(-1))}`} value={`${fmtShort(horizon)} st`} sub={`${fmtNum(Math.round(data.totals.quantity))} st i hela horisonten`} />
+            <Kpi label="Mot förra versionen" value={change ? fmtPct(change.pct) : '–'} sub={change ? `${fmtShort(change.now)} st mot ${fmtShort(change.prev)} st i jämförbara perioder` : 'ingen kund har en förra version'} tone={change ? (change.pct < 0 ? 'danger' : 'up') : undefined} />
+            <Kpi label="Kunder med prognos" value={data.totals.customers} sub={`${data.totals.forecasts} prognosfiler inlästa`} />
             <Kpi label="Artiklar" value={fmtNum(data.totals.articles)} sub={`${data.totals.sharedArticles} finns hos flera kunder`} />
-            <Kpi label="Prognosvolym" value={fmtNum(Math.round(data.totals.quantity))} sub={`${fmtDate(data.totals.from, { year: true })} – ${fmtDate(data.totals.to, { year: true })}`} />
-            <Kpi label="Avvikelser" value={data.totals.high + data.totals.medium} sub={`${data.totals.high} med hög prioritet`} tone={data.totals.high ? 'danger' : undefined} />
           </div>
 
           <div className="card">
-            <div className="card-head"><h2>Kundernas senaste prognoser</h2><span className="meta">Klicka för detaljer och jämförelse</span></div>
+            <div className="card-head chart-head">
+              <h2>Senaste prognosen mot förra versionen</h2>
+              <label className="check"><input type="checkbox" checked={showPrev} onChange={(e) => setShowPrev(e.target.checked)} /> Visa förra versionen</label>
+              <div className="seg" role="group" aria-label="Period">
+                <button className={group === 'week' ? 'on' : ''} aria-pressed={group === 'week'} onClick={() => setGroup('week')}>Vecka</button>
+                <button className={group === 'month' ? 'on' : ''} aria-pressed={group === 'month'} onClick={() => setGroup('month')}>Månad</button>
+              </div>
+            </div>
+            <div className="chart-split">
+              <div style={{ minWidth: 0 }}>
+                <CompareChart periods={chartPeriods} totals={data.periodTotals} showPrev={showPrev} selected={period} onSelect={setPeriod} currentKey={nowKey} height={240} label={`Samlad prognos per ${group === 'week' ? 'vecka' : 'månad'}`} />
+              </div>
+              <PeriodDetail data={data} period={period} showPrev={showPrev} />
+            </div>
+          </div>
+
+          <div className="card">
+            <div className="card-head"><h2>Prognos per kund</h2><span className="meta">Klicka för detaljer och jämförelse</span></div>
             <div className="table-wrap">
               <table>
-                <thead><tr><th>Kund</th><th>Prognosdatum</th><th>Fil</th><th className="num">Artiklar</th><th className="num">Rader</th><th className="num">Volym</th><th>Horisont</th><th className="num">Versioner</th><th>Avvikelser</th><th>Status</th></tr></thead>
+                <thead><tr><th>Kund</th><th>Senaste fil</th><th>Prognosdatum</th><th className="num">Volym</th><th className="num">Mot förra</th><th>Horisont</th><th className="num">Versioner</th><th>Avvikelser</th><th>Status</th></tr></thead>
                 <tbody>
                   {data.customers.map((c) => {
                     const hi = c.warnings.filter((w) => w.severity === 'high').length;
                     const med = c.warnings.filter((w) => w.severity === 'medium').length;
+                    const pct = c.change?.pct ?? null;
                     return (
-                      <tr key={c.forecastId} className="clickable" onClick={() => { window.location.hash = `/prognoser/${c.forecastId}`; }}>
+                      <tr key={c.forecastId} className="clickable" onClick={() => go(`/prognoser/${c.forecastId}`)}>
                         <td><strong>{c.name}</strong>{c.sites.length > 0 && <div className="muted" style={{ fontSize: 11 }}>{c.sites.length} mottagare</div>}</td>
+                        <td className="file-cell"><span className="tag">{c.source}</span> <a href={`#/prognoser/${c.forecastId}`} onClick={(e) => e.stopPropagation()}>{c.fileName}</a></td>
                         <td>{fmtDate(c.forecastDate, { year: true })}</td>
-                        <td><span className="tag">{c.source}</span> <span className="muted" style={{ fontSize: 12 }}>{c.fileName}</span></td>
-                        <td className="num">{fmtNum(c.totals.articles)}</td>
-                        <td className="num">{fmtNum(c.totals.rows)}</td>
                         <td className="num">{fmtNum(Math.round(c.quantity))}</td>
+                        <td className={`num ${pct > 0 ? 'pos' : pct < 0 ? 'neg' : ''}`} title={c.change ? `${fmtNum(Math.round(c.change.now))} st mot ${fmtNum(Math.round(c.change.prev))} st, ${fmtSpan(c.change.from, c.change.to)}` : 'Ingen förra version'}>{c.change ? fmtPct(pct, 0) : '–'}</td>
                         <td style={{ whiteSpace: 'nowrap' }}>{fmtDate(c.totals.from)} – {fmtDate(c.totals.to, { year: true })}</td>
                         <td className="num">{c.historyCount}</td>
-                        <td>{hi ? <span className="badge sev-high">{hi} hög</span> : null} {med ? <span className="badge sev-medium">{med} medel</span> : null}{!hi && !med && <span className="muted">–</span>}</td>
+                        <td>{c.status === 'approved' ? <span className="muted">hanterade</span> : hi || med ? <a href={`#/avvikelser?forecast=${c.forecastId}`} onClick={(e) => e.stopPropagation()} className="dev-link">{hi ? <span className="badge sev-high">{hi} hög</span> : null} {med ? <span className="badge sev-medium">{med} medel</span> : null}</a> : <span className="muted">–</span>}</td>
                         <td><FcStatusBadge status={c.status} /></td>
                       </tr>
                     );
@@ -95,33 +124,6 @@ export default function Forecast({ stats, version }) {
                 </tbody>
               </table>
             </div>
-          </div>
-
-          <div className="card">
-            <div className="card-head"><h2>Avvikelser i prognoserna</h2></div>
-            <div className="filter-row" style={{ marginBottom: 10 }}>
-              <div className="filter-chips">
-                {['', 'high', 'medium', 'low'].map((s) => (
-                  <button key={s || 'all'} className={sev === s ? 'on' : ''} onClick={() => setSev(s)}>
-                    {s ? SEVERITY[s] : 'Alla'}<small>{data.deviations.filter((d) => !s || d.severity === s).length}</small>
-                  </button>
-                ))}
-              </div>
-            </div>
-            {devs.length === 0 ? <div className="empty">Inga avvikelser.</div> : (
-              <div className="dev-list">
-                {devs.map((d, i) => (
-                  <div className="dev-item" key={i}>
-                    <SeverityBadge severity={d.severity} />
-                    <div>
-                      <div className="title">{d.message}</div>
-                      <div className="sub">{d.customer} · prognos {fmtDate(d.forecastDate, { year: true })} · {d.fileName}</div>
-                    </div>
-                    <a className="btn btn-sm" href={`#/prognoser/${d.forecastId}`}>Granska</a>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
 
           <div className="card">
@@ -141,10 +143,6 @@ export default function Forecast({ stats, version }) {
                   {data.customers.map((c) => <option key={c.forecastId} value={c.name}>{c.name}</option>)}
                 </select>
               </label>
-              <div className="filter-chips">
-                <button className={group === 'month' ? 'on' : ''} onClick={() => setGroup('month')}>Månad</button>
-                <button className={group === 'week' ? 'on' : ''} onClick={() => setGroup('week')}>Vecka</button>
-              </div>
               <label className="check"><input type="checkbox" checked={onlyDev} onChange={(e) => setOnlyDev(e.target.checked)} /> Endast med avvikelser</label>
               <label className="check"><input type="checkbox" checked={onlyShared} onChange={(e) => setOnlyShared(e.target.checked)} /> Finns hos flera kunder</label>
             </div>
@@ -188,13 +186,63 @@ export default function Forecast({ stats, version }) {
           </div>
         </div>
       )}
-
-      {stats && (
-        <div className="card" style={{ marginTop: 16 }}>
-          <div className="card-head"><h2>Orderingång från inlästa ordrar</h2><span className="meta">utfall per vecka och glidande medel 4 veckor</span></div>
-          <IntakeChart intake={stats.intake} currentWeek={stats.week} height={200} />
-        </div>
-      )}
     </>
+  );
+}
+
+/** Detaljer för vald stapel: kunder och artiklar som ändrats mest. */
+function PeriodDetail({ data, period, showPrev }) {
+  if (!period) {
+    return <aside className="period-detail empty-detail"><p className="muted">Klicka på en stapel för att se kunder och artiklar för perioden.</p></aside>;
+  }
+  const t = data.periodTotals[period] ?? { now: 0, prev: 0 };
+  const diff = t.now - t.prev;
+  const cust = data.customers
+    .map((c) => ({ name: c.name, now: c.periods[period] ?? 0, prev: c.previous ? c.prevPeriods[period] ?? 0 : null }))
+    .filter((c) => c.now || c.prev)
+    .sort((a, b) => b.now - a.now);
+  // Artikeländringar räknas bara för kunder som har en förra version
+  const withPrev = data.customers.filter((c) => c.previous).map((c) => c.name);
+  const sumFor = (by) => withPrev.reduce((n, name) => n + (by?.[name]?.[period] ?? 0), 0);
+  const arts = data.articles
+    .map((a) => ({ sku: a.sku, unit: a.unit, description: a.description, now: sumFor(a.byCustomer), prev: sumFor(a.prevByCustomer) }))
+    .filter((a) => a.now || a.prev)
+    .sort((a, b) => Math.abs(b.now - b.prev) - Math.abs(a.now - a.prev))
+    .slice(0, 8);
+  return (
+    <aside className="period-detail" aria-live="polite">
+      <div className="pd-head">
+        <h3>{fmtPeriod(period)}</h3>
+        <span className="pd-total">{fmtNum(Math.round(t.now))} st</span>
+        {showPrev && <span className={diff > 0 ? 'pos' : diff < 0 ? 'neg' : 'muted'}>{t.prev ? `${fmtPct(((t.now - t.prev) / t.prev) * 100)} mot förra (${fmtNum(Math.round(t.prev))} st)` : 'ingen förra version för perioden'}</span>}
+      </div>
+      <table className="pd-table">
+        <thead><tr><th>Kund</th><th className="num">Senaste</th>{showPrev && <th className="num">Förra</th>}</tr></thead>
+        <tbody>
+          {cust.map((c) => (
+            <tr key={c.name}><td>{c.name}</td><td className="num">{fmtNum(Math.round(c.now))}</td>{showPrev && <td className="num muted">{c.prev === null ? '–' : fmtNum(Math.round(c.prev))}</td>}</tr>
+          ))}
+        </tbody>
+      </table>
+      {showPrev && arts.length > 0 && (
+        <>
+          <h4>Största ändringarna mot förra versionen</h4>
+          <table className="pd-table">
+            <tbody>
+              {arts.map((a) => {
+                const d = a.now - a.prev;
+                return (
+                  <tr key={`${a.sku}|${a.unit}`}>
+                    <td><strong>{a.sku}</strong><div className="muted fc-desc">{a.description ?? ''}</div></td>
+                    <td className="num">{fmtNum(Math.round(a.now))}</td>
+                    <td className={`num ${d > 0 ? 'pos' : d < 0 ? 'neg' : 'muted'}`}>{d > 0 ? '+' : d < 0 ? '−' : '±'}{fmtNum(Math.abs(Math.round(d)))}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </>
+      )}
+    </aside>
   );
 }

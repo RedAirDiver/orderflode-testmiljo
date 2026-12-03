@@ -19,7 +19,7 @@ export const IconClipboard = (p) => <Svg {...p}><rect x="8" y="2" width="8" heig
 
 export const BrandMark = () => (
   <svg className="brand-mark" viewBox="0 0 34 34" aria-hidden="true">
-    <rect width="34" height="34" rx="6" fill="#00638d" />
+    <rect width="34" height="34" rx="6" fill="#00638E" />
     <path d="M8 8h4.5v18H8zM15 8h6.5a5.5 5.5 0 0 1 0 11h-2v7H15zm4.5 4.3v2.4h1.8a1.2 1.2 0 0 0 0-2.4z" fill="#fff" />
   </svg>
 );

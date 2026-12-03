@@ -113,6 +113,15 @@ test('Sammanställning: senaste prognos per kund, per månad', async () => {
   assert.equal(shared.customerCount, 2);
   assert.equal(shared.periods['2027-02'], 70);
   assert.ok(s.periods.includes('2027-01'));
+  // Förra versionen följer med för jämförelse
+  const ekdahl = s.customers.find((c) => c.name === 'Ekdahls Maskin AB');
+  assert.equal(ekdahl.previous.id, 'f1');
+  assert.ok(Object.keys(ekdahl.prevPeriods).length > 0);
+  assert.ok(ekdahl.change && typeof ekdahl.change.prev === 'number' && ekdahl.change.prev > 0);
+  assert.equal(s.customers.find((c) => c.name !== 'Ekdahls Maskin AB').previous, null);
+  const sumPrev = Object.values(s.periodTotals).reduce((n, t) => n + t.prev, 0);
+  assert.ok(sumPrev > 0);
+  assert.equal(s.rules.monthChangePct, 30);
 });
 
 // Riktiga kundfiler ligger bara lokalt (kundfiler/ är git-ignorerad) – hoppas över i CI.

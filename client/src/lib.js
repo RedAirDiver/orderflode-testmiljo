@@ -104,3 +104,101 @@ export function isoWeek(date = new Date()) {
 }
 
 export const go = (path) => { window.location.hash = path; };
+
+// ---------- Prognosavvikelser ----------
+// Servern lämnar avvikelser som text med prioritet. Här sorteras de i typer
+// efter vad texten gäller. Rader som bara är information (t.ex. total
+// förändring mot förra prognosen) räknas inte som avvikelser.
+export const DEV_TYPES = {
+  volume: 'Volymförändring',
+  article: 'Artikel',
+  period: 'Period och datum',
+  unit: 'Enhet',
+  duplicate: 'Dubblett',
+  customer: 'Kund',
+  content: 'Saknade värden',
+  other: 'Övrigt',
+};
+const DEV_RULES = [
+  [/^Mot prognos |^Mot föregående prognos i filen/, null],
+  [/Kund framgår inte|Kund kunde inte identifieras/, 'customer'],
+  [/dubblettrader|Samma prognos finns redan/, 'duplicate'],
+  [/Annan enhet/, 'unit'],
+  [/finns inte längre med|nya artiklar|Artikelnummer saknas|Artikelsumma/, 'article'],
+  [/ändrade/, 'volume'],
+  [/leveransdatum|kort varsel|Prognosdatum saknas/i, 'period'],
+  [/Antal saknas|Negativt antal|Inga prognosrader/, 'content'],
+];
+/** Typ för en avvikelsetext, eller null om texten bara är information. */
+export function devType(message) {
+  for (const [re, type] of DEV_RULES) if (re.test(message)) return type;
+  return 'other';
+}
+const SEV_RANK = { high: 0, medium: 1, low: 2 };
+
+/** Öppna avvikelser: kundernas senaste prognoser som inte är godkända. */
+export function openDeviations(summary) {
+  if (!summary) return [];
+  return summary.customers
+    .filter((c) => c.status !== 'approved')
+    .flatMap((c) => c.warnings.map((w, i) => ({
+      id: `${c.forecastId}:${i}`,
+      severity: w.severity,
+      message: w.message,
+      type: devType(w.message),
+      customer: c.name,
+      forecastId: c.forecastId,
+      forecastDate: c.forecastDate,
+      fileName: c.fileName,
+      createdAt: c.createdAt,
+      previous: c.previous,
+    })))
+    .filter((d) => d.type)
+    .sort((a, b) => SEV_RANK[a.severity] - SEV_RANK[b.severity] || (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
+}
+
+/** Förändring i procent med tecken: "+4,3 %", "−6 %", "±0 %". */
+export function fmtPct(pct, digits = 1) {
+  if (pct === null || pct === undefined || Number.isNaN(pct)) return '–';
+  const r = Math.round(pct * 10 ** digits) / 10 ** digits;
+  const s = new Intl.NumberFormat('sv-SE', { maximumFractionDigits: digits }).format(Math.abs(r));
+  return `${r > 0 ? '+' : r < 0 ? '−' : '±'}${s} %`;
+}
+
+/** Total förändring mot förra prognosen enligt serverns jämförelse vid importen. */
+export function fileChangePct(forecast) {
+  const w = (forecast?.warnings ?? []).find((x) => x.message.startsWith('Mot prognos '));
+  const m = w?.message.match(/total volym ([+-]?\d+) %/);
+  return m ? Number(m[1]) : null;
+}
+
+/** Kort volym: 5 400 → "5,4k", 1 234 567 → "1,2 M". */
+export function fmtShort(n) {
+  if (n === null || n === undefined) return '–';
+  const a = Math.abs(n);
+  if (a >= 1e6) return `${dec.format(Math.round(n / 1e5) / 10)} M`;
+  if (a >= 1e4) return `${kr.format(Math.round(n / 1e3))}k`;
+  if (a >= 1e3) return `${dec.format(Math.round(n / 100) / 10)}k`;
+  return kr.format(Math.round(n));
+}
+
+/** Måndag i ISO-veckan för ett datum, som "ÅÅÅÅ-MM-DD". */
+export function weekStart(date = new Date()) {
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  d.setDate(d.getDate() - ((d.getDay() || 7) - 1));
+  return d;
+}
+
+/** "2026-W49" för ett datum. */
+export function isoWeekKeyOf(date = new Date()) {
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const day = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - day);
+  const y = d.getUTCFullYear();
+  const yearStart = new Date(Date.UTC(y, 0, 1));
+  const w = Math.ceil(((d - yearStart) / 86400000 + 1) / 7);
+  return `${y}-W${String(w).padStart(2, '0')}`;
+}
+
+/** Horisont som text: "v49 26 – v7 27" eller "dec 26 – feb 27". */
+export const fmtSpan = (a, b) => (a && b ? (a === b ? fmtPeriod(a) : `${fmtPeriod(a)} – ${fmtPeriod(b)}`) : '–');

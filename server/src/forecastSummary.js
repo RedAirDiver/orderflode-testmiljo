@@ -1,6 +1,6 @@
 // Sammanställning av kundprognoser: senaste prognosen per kund, summerad per
 // artikel och period (månad eller ISO-vecka), plus avvikelser.
-import { isoWeekKey } from './parsers/forecast.js';
+import { isoWeekKey, FORECAST_RULES } from './parsers/forecast.js';
 
 const SEV_ORDER = { high: 0, medium: 1, low: 2 };
 // Flaggor som är information snarare än avvikelse
@@ -37,15 +37,30 @@ function periodsBetween(from, to, group) {
 export async function buildForecastSummary(heads, loadLines, { group = 'month' } = {}) {
   const latest = new Map();
   const history = new Map();
+  const versions = new Map();
   for (const f of heads) {
     if (f.status === 'replaced') continue;
     const key = f.customerKey ?? `id:${f.id}`;
     history.set(key, (history.get(key) ?? 0) + 1);
     if (!latest.has(key)) latest.set(key, f);
+    if (!versions.has(key)) versions.set(key, []);
+    versions.get(key).push(f);
   }
   const current = [...latest.values()];
-  const lines = await loadLines(current.map((f) => f.id));
-  const byForecast = new Map(current.map((f) => [f.id, f]));
+  // Förra versionen per kund: den som jämfördes vid importen, annars näst senaste med annat innehåll
+  const previousOf = new Map();
+  const latestIds = new Set(current.map((f) => f.id));
+  for (const f of current) {
+    const key = f.customerKey ?? `id:${f.id}`;
+    const list = versions.get(key) ?? [];
+    const prev = (f.previousId && heads.find((x) => x.id === f.previousId))
+      || list.find((x) => x.id !== f.id && (!f.fingerprint || x.fingerprint !== f.fingerprint));
+    if (prev && !latestIds.has(prev.id)) previousOf.set(f.id, prev);
+  }
+  const prevIds = [...new Set([...previousOf.values()].map((p) => p.id))];
+  const lines = await loadLines([...current.map((f) => f.id), ...prevIds]);
+  const currentIds = new Set(current.map((f) => f.id));
+  const prevLines = lines.filter((l) => !currentIds.has(l.forecastId));
   const periodOf = (d) => (group === 'week' ? isoWeekKey(d) : d.slice(0, 7));
 
   const customers = new Map();
@@ -59,6 +74,11 @@ export async function buildForecastSummary(heads, loadLines, { group = 'month' }
       fileName: f.fileName,
       source: f.source,
       status: f.status,
+      createdAt: f.createdAt ?? null,
+      previous: previousOf.has(f.id)
+        ? (({ id, forecastDate, fileName, source, createdAt }) => ({ id, forecastDate, fileName, source, createdAt: createdAt ?? null }))(previousOf.get(f.id))
+        : null,
+      prevPeriods: {},
       warnings: f.warnings ?? [],
       totals: f.totals ?? {},
       sites: f.sites ?? [],
@@ -73,7 +93,7 @@ export async function buildForecastSummary(heads, loadLines, { group = 'month' }
   let from = null;
   let to = null;
   for (const l of lines) {
-    if (!l.date || l.quantity === null) continue;
+    if (!l.date || l.quantity === null || !currentIds.has(l.forecastId)) continue;
 
     const c = customers.get(l.forecastId);
     const p = periodOf(l.date);
@@ -96,6 +116,48 @@ export async function buildForecastSummary(heads, loadLines, { group = 'month' }
     c.quantity += l.quantity;
   }
 
+  // Förra versionen summerad per kund och artikel och period
+  const ownerOfPrev = new Map();
+  for (const [curId, prev] of previousOf) {
+    if (!ownerOfPrev.has(prev.id)) ownerOfPrev.set(prev.id, []);
+    ownerOfPrev.get(prev.id).push(customers.get(curId));
+  }
+  for (const l of prevLines) {
+    if (!l.date || l.quantity === null) continue;
+    const p = periodOf(l.date);
+    for (const c of ownerOfPrev.get(l.forecastId) ?? []) {
+      c.prevPeriods[p] = (c.prevPeriods[p] ?? 0) + l.quantity;
+      const a = articles.get(`${l.sku}|${l.unit}`);
+      if (a) {
+        a.prevPeriods ??= {};
+        a.prevPeriods[p] = (a.prevPeriods[p] ?? 0) + l.quantity;
+        a.prevByCustomer ??= {};
+        a.prevByCustomer[c.name] ??= {};
+        a.prevByCustomer[c.name][p] = (a.prevByCustomer[c.name][p] ?? 0) + l.quantity;
+      }
+    }
+  }
+
+  // Förändring mot förra versionen: bara perioder som båda versionerna täcker
+  const periodTotals = {};
+  let cmpNow = 0;
+  let cmpPrev = 0;
+  for (const c of customers.values()) {
+    for (const [p, v] of Object.entries(c.periods)) (periodTotals[p] ??= { now: 0, prev: 0 }).now += v;
+    for (const [p, v] of Object.entries(c.prevPeriods)) (periodTotals[p] ??= { now: 0, prev: 0 }).prev += v;
+    if (!c.previous) { c.change = null; continue; }
+    const nowKeys = Object.keys(c.periods).sort();
+    const prevKeys = Object.keys(c.prevPeriods).sort();
+    const lo = [nowKeys[0], prevKeys[0]].sort().at(-1);
+    const hi = [nowKeys.at(-1), prevKeys.at(-1)].sort()[0];
+    const inWin = (p) => lo && hi && p >= lo && p <= hi;
+    const now = Object.entries(c.periods).filter(([p]) => inWin(p)).reduce((n, [, v]) => n + v, 0);
+    const prev = Object.entries(c.prevPeriods).filter(([p]) => inWin(p)).reduce((n, [, v]) => n + v, 0);
+    c.change = { now: Math.round(now * 1000) / 1000, prev: Math.round(prev * 1000) / 1000, pct: prev ? Math.round(((now - prev) / prev) * 1000) / 10 : null, from: lo ?? null, to: hi ?? null };
+    cmpNow += now;
+    cmpPrev += prev;
+  }
+
   const round = (n) => Math.round(n * 1000) / 1000;
   const articleList = [...articles.values()]
     .map((a) => ({ ...a, total: round(a.total), customerCount: Object.keys(a.customers).length }))
@@ -107,7 +169,9 @@ export async function buildForecastSummary(heads, loadLines, { group = 'month' }
 
   return {
     group,
+    rules: FORECAST_RULES,
     periods: periodsBetween(from, to, group),
+    periodTotals,
     customers: [...customers.values()].sort((a, b) => b.quantity - a.quantity),
     articles: articleList,
     deviations,
@@ -117,6 +181,7 @@ export async function buildForecastSummary(heads, loadLines, { group = 'month' }
       articles: articleList.length,
       sharedArticles: articleList.filter((a) => a.customerCount > 1).length,
       quantity: round(articleList.reduce((n, a) => n + a.total, 0)),
+      change: cmpPrev ? { now: round(cmpNow), prev: round(cmpPrev), pct: Math.round(((cmpNow - cmpPrev) / cmpPrev) * 1000) / 10 } : null,
       high: deviations.filter((d) => d.severity === 'high').length,
       medium: deviations.filter((d) => d.severity === 'medium').length,
       from,

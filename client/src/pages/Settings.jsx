@@ -6,7 +6,7 @@ export default function Settings({ health, notify, refresh, version }) {
   useEffect(() => { api.imports().then(setImports).catch(() => {}); }, [version]);
 
   async function reset() {
-    if (!window.confirm('Töm all testdata (ordrar och importlogg)? Det går inte att ångra.')) return;
+    if (!window.confirm('Töm all testdata (prognoser, ordrar och importlogg)? Det går inte att ångra.')) return;
     try {
       await api.reset();
       notify('Testdata tömd');
@@ -55,7 +55,7 @@ export default function Settings({ health, notify, refresh, version }) {
           {imports.length === 0 ? <div className="empty">Inga importer ännu.</div> : (
             <div className="table-wrap">
               <table>
-                <thead><tr><th>Tid</th><th>Fil</th><th>Format</th><th className="num">Storlek</th><th className="num">Ordrar</th><th className="num">Rader</th><th className="num">Avvikelser</th><th>Resultat</th></tr></thead>
+                <thead><tr><th>Tid</th><th>Fil</th><th>Format</th><th className="num">Storlek</th><th className="num">Rader</th><th className="num">Avvikelser</th><th>Resultat</th></tr></thead>
                 <tbody>
                   {imports.map((i) => (
                     <tr key={i.id}>
@@ -63,7 +63,6 @@ export default function Settings({ health, notify, refresh, version }) {
                       <td>{i.fileName}</td>
                       <td>{i.format ?? '–'}</td>
                       <td className="num">{fmtSize(i.fileSize ?? 0)}</td>
-                      <td className="num">{i.orderCount}</td>
                       <td className="num">{i.lineCount}</td>
                       <td className="num">{i.warningCount}</td>
                       <td>{i.status === 'done' ? <span className="badge flag-ok">Klar</span> : <span className="badge sev-high" title={i.message}>Stoppad</span>}</td>
@@ -77,7 +76,7 @@ export default function Settings({ health, notify, refresh, version }) {
 
         <div className="card">
           <div className="card-head"><h2>Testdata</h2></div>
-          <p className="muted" style={{ marginTop: 0 }}>Töm alla ordrar och importer. Kräver <code>ALLOW_RESET=true</code> på servern.</p>
+          <p className="muted" style={{ marginTop: 0 }}>Töm alla prognoser, ordrar och importer. Kräver <code>ALLOW_RESET=true</code> på servern.</p>
           <button className="btn btn-danger-text" onClick={reset}>Töm testdata</button>
         </div>
       </div>

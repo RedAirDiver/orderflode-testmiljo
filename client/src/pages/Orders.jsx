@@ -1,7 +1,9 @@
+// Ordersidan är dold i Prognosflöde (ingen route pekar hit). Den finns kvar
+// för när ordrar ska läsas in igen.
 import { useEffect, useState } from 'react';
-import { api, STATUS, go } from '../lib.js';
+import { api, STATUS, fmtDate, fmtKr, go } from '../lib.js';
+import { StatusBadge } from '../components/Shared.jsx';
 import { IconSearch, IconUpload } from '../components/Icons.jsx';
-import { OrderTable } from './Overview.jsx';
 
 const FILTERS = ['', 'received', 'parsed', 'deviation', 'confirmed', 'in_production', 'picking', 'shipped', 'rejected'];
 
@@ -49,5 +51,31 @@ export default function Orders({ query, version, stats }) {
         {orders === null ? <div className="empty">Laddar…</div> : <OrderTable orders={orders} />}
       </div>
     </>
+  );
+}
+
+export function OrderTable({ orders }) {
+  if (!orders.length) return <div className="empty">Inga ordrar ännu – importera en fil eller prova exempelfilerna under Filimport.</div>;
+  return (
+    <div className="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Order</th><th>Kund</th><th>Källa</th><th className="num">Rader</th><th className="num">Värde</th><th>Önskad leverans</th><th>Status</th></tr>
+        </thead>
+        <tbody>
+          {orders.map((o) => (
+            <tr key={o.id} className="clickable" onClick={() => go(`/ordrar/${o.id}`)}>
+              <td><a className="order-link" href={`#/ordrar/${o.id}`} onClick={(e) => e.stopPropagation()}>{o.orderNumber ?? '–'}</a></td>
+              <td>{o.customer ?? <span className="muted">Okänd</span>}</td>
+              <td>{o.source}</td>
+              <td className="num">{o.lineCount}</td>
+              <td className="num">{fmtKr(o.total)}</td>
+              <td>{fmtDate(o.deliveryDate)}</td>
+              <td><StatusBadge status={o.status} /></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

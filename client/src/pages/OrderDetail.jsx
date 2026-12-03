@@ -1,3 +1,4 @@
+// Orderdetaljen är dold i Prognosflöde (ingen route pekar hit).
 import { useEffect, useState } from 'react';
 import { api, FLOW, STATUS, fmtDate, fmtKr, fmtNum, fmtTime, go } from '../lib.js';
 import { SeverityBadge, StatusBadge } from '../components/Shared.jsx';
