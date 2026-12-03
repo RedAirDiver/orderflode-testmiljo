@@ -47,3 +47,17 @@ test('Återställning: health talar om om den är tillåten, reset svarar med f�
     else process.env.ALLOW_RESET = before;
   }
 });
+
+test('Health visar vilken version som körs', async () => {
+  const app = express();
+  const version = { server: { sha: 'abc1234', startedAt: '2026-12-03T08:00:00.000Z' }, client: { sha: 'abc1234', builtAt: '2026-12-03T07:59:00.000Z' } };
+  app.use('/api', createApiRouter(fakeDb(), { version: () => version }));
+  const server = app.listen(0);
+  await new Promise((r) => server.once('listening', r));
+  try {
+    const health = await (await fetch(`http://127.0.0.1:${server.address().port}/api/health`)).json();
+    assert.deepEqual(health.version, version);
+  } finally {
+    server.close();
+  }
+});

@@ -29,6 +29,9 @@ export default function ImportPage({ queue, notify, refresh, forecasts }) {
   const [reveal, setReveal] = useState(0);
   const [flash, setFlash] = useState(false);
   const resultRef = useRef(null);
+  // I smalt fönster (en kolumn) visas resultatet direkt under filen i kön
+  const narrow = useMedia('(max-width: 1180px)');
+  const [inlineId, setInlineId] = useState(null);
 
   const customers = useMemo(() => [...new Set((forecasts ?? []).map((f) => f.customer).filter(Boolean))].sort(), [forecasts]);
   const running = items.some((i) => i.state === 'running' || i.state === 'queued');
@@ -58,7 +61,16 @@ export default function ImportPage({ queue, notify, refresh, forecasts }) {
     const t = setTimeout(() => setFlash(false), 1400);
     return () => clearTimeout(t);
   }, [reveal]);
-  const showResult = (itemId) => { setSelected({ itemId, index: 0 }); setReveal((n) => n + 1); };
+  const showResult = (itemId) => {
+    if (narrow) {
+      const open = inlineId === itemId;
+      setInlineId(open ? null : itemId);
+      if (!open) setSelected({ itemId, index: 0 });
+      return;
+    }
+    setSelected({ itemId, index: 0 });
+    setReveal((n) => n + 1);
+  };
 
   const run = runState(items); // räknas om vid varje tick medan kön arbetar
 
@@ -174,7 +186,18 @@ export default function ImportPage({ queue, notify, refresh, forecasts }) {
               {run.finished > 0 && <button className="link-btn" onClick={queue.clearDone}>Rensa klara</button>}
             </div>
             {items.length === 0 && <div className="empty">Inga filer ännu. Släpp en prognosfil ovan för att starta tolkningen.</div>}
-            {items.map((it) => <QueueItem key={it.id} it={it} selected={selected?.itemId === it.id} onSelect={() => showResult(it.id)} onRemove={() => queue.remove(it.id)} notify={notify} />)}
+            {items.map((it) => {
+              const inline = narrow && inlineId === it.id && sel?.id === it.id;
+              return (
+                <QueueItem key={it.id} it={it} selected={narrow ? inline : selected?.itemId === it.id} open={inline} onSelect={() => showResult(it.id)} onRemove={() => queue.remove(it.id)} notify={notify}>
+                  {inline && (
+                    <InlineResult>
+                      <ResultPanel item={sel} index={selected?.index ?? 0} onIndex={(index) => setSelected({ ...selected, index })} queue={queue} notify={notify} refresh={refresh} />
+                    </InlineResult>
+                  )}
+                </QueueItem>
+              );
+            })}
           </div>
           <p className="foot-note">Filerna tolkas på servern och sparas i testmiljöns databas. Använd endast testdata.</p>
         </div>
@@ -189,9 +212,11 @@ export default function ImportPage({ queue, notify, refresh, forecasts }) {
               <div className="mini-stat"><div className="l">Kunde inte tolkas</div><div className="v">{run.failed}</div></div>
             </div>
           </div>
-          <div ref={resultRef} tabIndex={-1} className={`result-wrap ${flash ? 'flash' : ''}`} aria-label="Tolkat resultat">
-            <ResultPanel item={sel} index={selected?.index ?? 0} onIndex={(index) => setSelected({ ...selected, index })} queue={queue} notify={notify} refresh={refresh} />
-          </div>
+          {!narrow && (
+            <div ref={resultRef} tabIndex={-1} className={`result-wrap ${flash ? 'flash' : ''}`} aria-label="Tolkat resultat">
+              <ResultPanel item={sel} index={selected?.index ?? 0} onIndex={(index) => setSelected({ ...selected, index })} queue={queue} notify={notify} refresh={refresh} />
+            </div>
+          )}
         </div>
       </div>
     </>
@@ -261,7 +286,28 @@ function RunProgress({ run }) {
   );
 }
 
-function QueueItem({ it, selected, onSelect, onRemove, notify }) {
+/** Sant när media-frågan matchar, och uppdateras när fönstret ändrar storlek. */
+function useMedia(query) {
+  const get = () => typeof window !== 'undefined' && window.matchMedia(query).matches;
+  const [match, setMatch] = useState(get);
+  useEffect(() => {
+    const m = window.matchMedia(query);
+    const on = () => setMatch(m.matches);
+    on();
+    m.addEventListener('change', on);
+    return () => m.removeEventListener('change', on);
+  }, [query]);
+  return match;
+}
+
+/** Resultatet under en fil i kön. Rullas fram när det öppnas. */
+function InlineResult({ children }) {
+  const ref = useRef(null);
+  useEffect(() => { ref.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, []);
+  return <div ref={ref} className="queue-result" aria-label="Tolkat resultat">{children}</div>;
+}
+
+function QueueItem({ it, selected, open = false, onSelect, onRemove, notify, children }) {
   const bad = ['stopped', 'error'].includes(it.state);
   const pct = Math.round(itemProgress(it) * 100);
   const cur = currentStep(it);
@@ -270,7 +316,7 @@ function QueueItem({ it, selected, onSelect, onRemove, notify }) {
       : it.state === 'running' ? `${STEP_LABELS[STEPS[cur ?? 0]]} – ${STEP_LONG[STEPS[cur ?? 0]]}`
         : resultSummary(it.result) + (it.result && !it.result.saved && it.state === 'done' ? ' · torrkörning, ej sparad' : '');
   return (
-    <div className="queue-item">
+    <div className={`queue-item ${open ? 'open' : ''}`}>
       <div className={`file-icon ${bad ? 'bad' : ''}`}><IconFile size={16} />{it.label}</div>
       <div style={{ minWidth: 0 }}>
         <div className="q-top">
@@ -289,10 +335,11 @@ function QueueItem({ it, selected, onSelect, onRemove, notify }) {
         <div className={`q-msg ${bad ? 'bad' : ''}`}>{note}</div>
       </div>
       <div className="q-actions">
-        {it.state === 'done' && <button className={`btn btn-sm ${selected ? 'btn-selected' : ''}`} aria-pressed={selected} onClick={onSelect}>Visa resultat</button>}
+        {it.state === 'done' && <button className={`btn btn-sm ${selected ? 'btn-selected' : ''}`} aria-pressed={selected} aria-expanded={open || undefined} onClick={onSelect}>{open ? 'Dölj resultat' : 'Visa resultat'}</button>}
         {bad && <button className="btn btn-sm btn-warn" onClick={() => notify('Filen sparas inte. Lägg in prognosen för hand eller välj en annan tolkningsmall.')}>Manuell hantering</button>}
         {it.state !== 'running' && <button className="btn btn-icon" aria-label={`Ta bort ${it.name} från kön`} onClick={onRemove}><IconX size={14} /></button>}
       </div>
+      {children}
     </div>
   );
 }

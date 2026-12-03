@@ -202,3 +202,7 @@ export function isoWeekKeyOf(date = new Date()) {
 
 /** Horisont som text: "v49 26 – v7 27" eller "dec 26 – feb 27". */
 export const fmtSpan = (a, b) => (a && b ? (a === b ? fmtPeriod(a) : `${fmtPeriod(a)} – ${fmtPeriod(b)}`) : '–');
+
+/** Appens version, satt av Vite vid bygget (commit och byggtid). */
+// eslint-disable-next-line no-undef
+export const APP_VERSION = typeof __APP_VERSION__ === 'undefined' ? { sha: null, builtAt: null } : __APP_VERSION__;

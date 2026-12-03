@@ -436,3 +436,5 @@ td.file-cell a { text-decoration: none; }
 .btn-danger:hover { background: var(--danger-ink); border-color: var(--danger-ink); }
 .confirm-inline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border-radius: 8px; background: var(--danger-soft); }
 .confirm-q { font-size: 13px; font-weight: 600; color: var(--danger-ink); }
+.queue-result { grid-column: 1 / -1; scroll-margin: 12px; }
+.queue-result .card { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-100); }

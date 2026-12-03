@@ -20,14 +20,14 @@ const fixName = (name) => {
 
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-export function createApiRouter(db, { clientBuilt = () => false } = {}) {
+export function createApiRouter(db, { clientBuilt = () => false, version = () => null } = {}) {
   const r = express.Router();
 
   r.get('/health', wrap(async (_req, res) => {
     let connected = true;
     let error = null;
     try { await db.ping(); } catch (e) { connected = false; error = e.message; }
-    res.json({ ok: connected, provider: db.info, error, clientBuilt: clientBuilt(), node: process.version, maxUploadMb: MAX_MB, formats: FORMATS, allowReset: process.env.ALLOW_RESET === 'true' });
+    res.json({ ok: connected, provider: db.info, error, clientBuilt: clientBuilt(), node: process.version, maxUploadMb: MAX_MB, formats: FORMATS, allowReset: process.env.ALLOW_RESET === 'true', version: version() });
   }));
 
   r.get('/stats', wrap(async (_req, res) => {
