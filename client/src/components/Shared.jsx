@@ -158,6 +158,26 @@ export function Dropzone({ onFiles, compact = false, children }) {
   );
 }
 
+/**
+ * Knapp med bekräftelse direkt på sidan. Används i stället för
+ * window.confirm, som vissa webbläsare och inbäddade vyer tyst avbryter.
+ */
+export function ConfirmButton({ label, question, confirmLabel = 'Ja', onConfirm, disabled = false, className = 'btn' }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  if (!asking) return <button type="button" className={className} disabled={disabled} onClick={() => setAsking(true)}>{label}</button>;
+  return (
+    <span className="confirm-inline" role="group" aria-label={question}>
+      <span className="confirm-q">{question}</span>
+      <button type="button" className="btn btn-danger" disabled={busy} autoFocus onClick={async () => {
+        setBusy(true);
+        try { await onConfirm(); } finally { setBusy(false); setAsking(false); }
+      }}>{busy ? 'Arbetar…' : confirmLabel}</button>
+      <button type="button" className="btn" disabled={busy} onClick={() => setAsking(false)}>Avbryt</button>
+    </span>
+  );
+}
+
 export function Toast({ message }) {
   return message ? <div className="toast" role="status">{message}</div> : null;
 }

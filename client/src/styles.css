@@ -432,3 +432,7 @@ td.file-cell a { text-decoration: none; }
 .result-wrap { scroll-margin-top: 16px; border-radius: var(--radius); outline: none; }
 .result-wrap .card { transition: box-shadow 0.3s, border-color 0.3s; }
 .result-wrap.flash .card { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-100); }
+.btn-danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+.btn-danger:hover { background: var(--danger-ink); border-color: var(--danger-ink); }
+.confirm-inline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border-radius: 8px; background: var(--danger-soft); }
+.confirm-q { font-size: 13px; font-weight: 600; color: var(--danger-ink); }

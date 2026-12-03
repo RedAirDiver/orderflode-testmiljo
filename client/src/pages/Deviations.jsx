@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, DEV_TYPES, SEVERITY, fmtDate, fmtNum, fmtPct, fmtPeriod, go } from '../lib.js';
-import { Kpi, SeverityBadge } from '../components/Shared.jsx';
+import { ConfirmButton, Kpi, SeverityBadge } from '../components/Shared.jsx';
 
 const MAX_ROWS = 12;
 
@@ -118,10 +118,7 @@ function Detail({ d, f, rules, notify, onDone }) {
     e.preventDefault();
     if (name.trim()) act(() => api.updateForecast(d.forecastId, { customer: name.trim() }), `Kunden ${name.trim()} är sparad på prognosen.`);
   };
-  const remove = () => {
-    if (!window.confirm(`Ta bort inläsningen av ${d.fileName}? Den tidigare inlästa versionen finns kvar.`)) return;
-    act(() => api.deleteForecast(d.forecastId), `${d.fileName} är borttagen.`);
-  };
+  const remove = () => act(() => api.deleteForecast(d.forecastId), `${d.fileName} är borttagen.`);
 
   return (
     <>
@@ -160,7 +157,7 @@ function Detail({ d, f, rules, notify, onDone }) {
       )}
       <div className="dev-actions">
         <button className={`btn ${d.type === 'customer' ? '' : 'btn-primary'}`} onClick={approve} disabled={busy}>Godkänn prognosen</button>
-        {d.type === 'duplicate' && /Samma prognos/.test(d.message) && <button className="btn" onClick={remove} disabled={busy}>Ta bort inläsningen</button>}
+        {d.type === 'duplicate' && /Samma prognos/.test(d.message) && <ConfirmButton label="Ta bort inläsningen" question={`Ta bort ${d.fileName}? Den tidigare inlästa versionen finns kvar.`} confirmLabel="Ja, ta bort" onConfirm={remove} disabled={busy} />}
         <button className="btn" onClick={() => go(`/prognoser/${d.forecastId}`)}>Öppna prognosen</button>
       </div>
     </>

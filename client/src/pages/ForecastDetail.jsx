@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, fmtDate, fmtNum, fmtPeriod, go } from '../lib.js';
-import { SeverityBadge } from '../components/Shared.jsx';
+import { ConfirmButton, SeverityBadge } from '../components/Shared.jsx';
 import { FcStatusBadge } from './Forecast.jsx';
 
 const INFO = [/^Ny rad$/, /^Enhet /, /^Ny artikel$/];
@@ -51,7 +51,6 @@ export default function ForecastDetail({ id, notify, refresh }) {
     } catch (err) { notify(err.message); }
   }
   async function remove() {
-    if (!window.confirm('Ta bort prognosen från testmiljön?')) return;
     try { await api.deleteForecast(f.id); notify('Prognosen togs bort'); refresh(); go('/prognoser'); } catch (e) { notify(e.message); }
   }
 
@@ -66,7 +65,7 @@ export default function ForecastDetail({ id, notify, refresh }) {
         <div className="head-actions">
           <FcStatusBadge status={f.status} />
           {f.status !== 'approved' && <button className="btn btn-primary" onClick={() => setStatus('approved')}>Godkänn prognos</button>}
-          <button className="btn" onClick={remove}>Ta bort</button>
+          <ConfirmButton label="Ta bort" question="Ta bort prognosen från testmiljön?" confirmLabel="Ja, ta bort" onConfirm={remove} />
         </div>
       </div>
 

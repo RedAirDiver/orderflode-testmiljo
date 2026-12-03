@@ -27,7 +27,7 @@ export function createApiRouter(db, { clientBuilt = () => false } = {}) {
     let connected = true;
     let error = null;
     try { await db.ping(); } catch (e) { connected = false; error = e.message; }
-    res.json({ ok: connected, provider: db.info, error, clientBuilt: clientBuilt(), node: process.version, maxUploadMb: MAX_MB, formats: FORMATS });
+    res.json({ ok: connected, provider: db.info, error, clientBuilt: clientBuilt(), node: process.version, maxUploadMb: MAX_MB, formats: FORMATS, allowReset: process.env.ALLOW_RESET === 'true' });
   }));
 
   r.get('/stats', wrap(async (_req, res) => {
@@ -205,7 +205,7 @@ export function createApiRouter(db, { clientBuilt = () => false } = {}) {
 
   // Töm testdata (endast när ALLOW_RESET=true)
   r.post('/reset', wrap(async (_req, res) => {
-    if (process.env.ALLOW_RESET !== 'true') return res.status(403).json({ error: 'Återställning är avstängd (ALLOW_RESET).' });
+    if (process.env.ALLOW_RESET !== 'true') return res.status(403).json({ error: 'Återställning är avstängd. Sätt miljövariabeln ALLOW_RESET=true på servern och starta om appen.' });
     await db.reset();
     res.json({ ok: true });
   }));

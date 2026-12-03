@@ -1,18 +1,24 @@
 import { useEffect, useState } from 'react';
 import { api, fmtSize, fmtTime } from '../lib.js';
+import { ConfirmButton } from '../components/Shared.jsx';
 
-export default function Settings({ health, notify, refresh, version }) {
+export default function Settings({ health, notify, refresh, version, queue }) {
   const [imports, setImports] = useState([]);
   useEffect(() => { api.imports().then(setImports).catch(() => {}); }, [version]);
 
+  const [resetState, setResetState] = useState(null); // { ok, text }
+  const allowReset = health?.allowReset;
+
   async function reset() {
-    if (!window.confirm('Töm all testdata (prognoser, ordrar och importlogg)? Det går inte att ångra.')) return;
+    setResetState(null);
     try {
       await api.reset();
+      queue?.clearDone();
+      setResetState({ ok: true, text: 'Testdatan är tömd. Alla prognoser, ordrar och importer är borttagna.' });
       notify('Testdata tömd');
       refresh();
     } catch (e) {
-      notify(e.message);
+      setResetState({ ok: false, text: e.message });
     }
   }
 
@@ -76,8 +82,23 @@ export default function Settings({ health, notify, refresh, version }) {
 
         <div className="card">
           <div className="card-head"><h2>Testdata</h2></div>
-          <p className="muted" style={{ marginTop: 0 }}>Töm alla prognoser, ordrar och importer. Kräver <code>ALLOW_RESET=true</code> på servern.</p>
-          <button className="btn btn-danger-text" onClick={reset}>Töm testdata</button>
+          <p className="muted" style={{ marginTop: 0 }}>Töm alla prognoser, ordrar och importer i {health?.provider?.label ?? 'datalagret'}. Det går inte att ångra.</p>
+          {allowReset === false && (
+            <div className="alert alert-info" style={{ marginBottom: 12 }}>
+              <strong>Avstängt på den här servern.</strong> Tömning kräver miljövariabeln <code>ALLOW_RESET=true</code>.
+              {' '}I Hostinger: hPanel → Websites → Node.js-appen → <em>Environment variables</em>, lägg till <code>ALLOW_RESET</code> med värdet <code>true</code> och driftsätt eller starta om appen.
+              {' '}Lokalt: lägg raden i <code>.env</code> och starta om servern.
+            </div>
+          )}
+          {resetState && <div className={`alert ${resetState.ok ? 'alert-info' : 'alert-error'}`} role="status" style={{ marginBottom: 12 }}>{resetState.text}</div>}
+          <ConfirmButton
+            label="Töm testdata"
+            className="btn btn-danger-text"
+            question="Töm all testdata? Det går inte att ångra."
+            confirmLabel="Ja, töm allt"
+            disabled={!health || allowReset === false}
+            onConfirm={reset}
+          />
         </div>
       </div>
     </>
