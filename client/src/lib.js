@@ -206,3 +206,34 @@ export const fmtSpan = (a, b) => (a && b ? (a === b ? fmtPeriod(a) : `${fmtPerio
 /** Appens version, satt av Vite vid bygget (commit och byggtid). */
 // eslint-disable-next-line no-undef
 export const APP_VERSION = typeof __APP_VERSION__ === 'undefined' ? { sha: null, builtAt: null } : __APP_VERSION__;
+
+/** "3 dec 09:12" – datum och klockslag utan år (med år om det inte är i år). */
+export function fmtWhen(iso) {
+  if (!iso) return '–';
+  const d = new Date(iso);
+  const opts = { day: 'numeric', month: 'short', ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) };
+  const date = d.toLocaleDateString('sv-SE', opts).replace(/\./g, '');
+  return `${date} ${d.toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' })}`;
+}
+
+/** Text om en prognosfil som redan lästs in (från serverns dubblettkontroll). */
+export function duplicateText(dup) {
+  if (!dup) return '';
+  const when = fmtWhen(dup.createdAt);
+  if (dup.reason === 'file') return `Den här filen lästes redan in ${when}${dup.fileName ? ` (${dup.fileName})` : ''}.`;
+  const who = dup.customer ?? 'kunden';
+  if (dup.reason === 'date') return `En prognos från ${who} med prognosdatum ${fmtDate(dup.forecastDate, { year: true })} lästes redan in ${when} (${dup.fileName}).`;
+  return `Samma prognosrader från ${who} lästes redan in ${when} (${dup.fileName}).`;
+}
+
+/** "Build 42 · 3 dec 2026 10:15" för ett bygge eller en serverstart. Aldrig "undefined". */
+export function fmtBuild(v) {
+  if (!v) return 'okänd version';
+  const at = v.builtAt ?? v.startedAt;
+  const d = at ? new Date(at) : null;
+  const when = d && !Number.isNaN(d.getTime())
+    ? `${d.toLocaleDateString('sv-SE', { day: 'numeric', month: 'short', year: 'numeric' }).replace(/\./g, '')} ${d.toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' })}`
+    : null;
+  const build = Number.isFinite(v.build) ? `Build ${v.build}` : 'Build utan nummer';
+  return when ? `${build} · ${when}` : build;
+}

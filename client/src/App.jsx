@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { APP_VERSION, api, openDeviations } from './lib.js';
+import { APP_VERSION, api, fmtBuild, openDeviations } from './lib.js';
 import { useImportQueue } from './useImportQueue.js';
 import { BrandMark, IconAlert, IconGrid, IconSettings, IconTrend, IconUpload, IconUsers } from './components/Icons.jsx';
 import { Toast } from './components/Shared.jsx';
@@ -94,7 +94,7 @@ export default function App() {
           <div className="env-tag">
             TESTMILJÖ
             <small>Data: {health?.provider?.label ?? '…'}{health && !health.ok ? ' (ej ansluten)' : ''}</small>
-            <small title={`Byggd ${APP_VERSION.builtAt}`}>Version {APP_VERSION.sha ?? 'okänd'}</small>
+            <small className="build" title={APP_VERSION.sha ? `Commit ${APP_VERSION.sha}` : undefined}>{fmtBuild(APP_VERSION)}</small>
           </div>
           <nav className="nav">
             <a href="#/installningar" className={section === 'installningar' ? 'active' : ''}><IconSettings /> Inställningar</a>

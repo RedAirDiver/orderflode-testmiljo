@@ -5,10 +5,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, guessFormat } from './lib.js';
 
 export const STEPS = ['read', 'format', 'extract', 'match', 'validate'];
+/** Tillstånd där filen är färdigbehandlad i kön. */
+export const FINISHED = ['done', 'stopped', 'error', 'duplicate', 'skipped'];
 
 /** Hur långt en fil i kön har kommit, 0–1. */
 export function itemProgress(it) {
-  if (['done', 'stopped', 'error'].includes(it.state)) return 1;
+  if (FINISHED.includes(it.state)) return 1;
   if (it.state !== 'running') return 0;
   const ok = STEPS.filter((s) => it.steps[s] === 'ok').length;
   return Math.min(0.95, (ok + 0.5) / STEPS.length);
@@ -49,6 +51,14 @@ export function useImportQueue({ onImported } = {}) {
     ]);
   }, [options]);
 
+  /** Läs in en fil som redan fanns, efter att användaren valt det. */
+  const importAgain = (id) => patch(id, (it) => ({
+    state: 'queued', steps: {}, result: null, error: null, startedAt: null, finishedAt: null,
+    duplicateOf: it.result?.duplicate ?? null, options: { ...it.options, duplicates: 'import' },
+  }));
+  /** Hoppa över en fil som redan fanns. */
+  const skip = (id) => patch(id, { state: 'skipped' });
+
   const remove = (id) => setItems((list) => list.filter((it) => it.id !== id || it.state === 'running'));
   const clearDone = () => setItems((list) => list.filter((it) => ['queued', 'running'].includes(it.state)));
 
@@ -65,22 +75,24 @@ export function useImportQueue({ onImported } = {}) {
       patch(next.id, { steps: Object.fromEntries(STEPS.map((s, k) => [s, k < i ? 'ok' : k === i ? 'running' : 'pending'])) });
     }, 280);
 
-    const { customer, format, mode, kind } = next.options;
+    const { customer, format, mode, kind, duplicates } = next.options;
     const call = next.kind === 'file'
-      ? api.importFile(next.file, { customer, format: format === 'auto' ? '' : format, mode, kind })
-      : api.importText({ content: next.content, name: next.name, format, customer, mode, kind });
+      ? api.importFile(next.file, { customer, format: format === 'auto' ? '' : format, mode, kind, duplicates })
+      : api.importText({ content: next.content, name: next.name, format, customer, mode, kind, duplicates });
 
     call
       .then((res) => {
         const result = res.results[0];
+        // Redan inläst och inte sparad: användaren väljer att hoppa över eller läsa in igen
+        const duplicate = Boolean(result.duplicate && !result.saved && mode !== 'dryrun');
         patch(next.id, {
-          state: result.status === 'stopped' ? 'stopped' : 'done',
+          state: result.status === 'stopped' ? 'stopped' : duplicate ? 'duplicate' : 'done',
           steps: result.steps,
           label: (result.formatLabel || next.label).toUpperCase(),
           result,
           finishedAt: Date.now(),
         });
-        onImported?.(result);
+        if (!duplicate) onImported?.(result);
       })
       .catch((err) => patch(next.id, { state: 'error', error: err.message, steps: { read: 'error' }, finishedAt: Date.now() }))
       .finally(() => {
@@ -98,5 +110,5 @@ export function useImportQueue({ onImported } = {}) {
   const updateResultForecast = (itemId, index, forecast) =>
     patch(itemId, (it) => ({ result: { ...it.result, forecasts: it.result.forecasts.map((f, k) => (k === index ? { ...f, ...forecast } : f)) } }));
 
-  return { items, options, setOptions, enqueueFiles, enqueueText, remove, clearDone, updateResultOrder, updateResultForecast };
+  return { items, options, setOptions, enqueueFiles, enqueueText, remove, clearDone, importAgain, skip, updateResultOrder, updateResultForecast };
 }

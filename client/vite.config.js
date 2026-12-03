@@ -1,19 +1,11 @@
-import { execSync } from 'node:child_process';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { buildInfo } from '../scripts/version.mjs';
 
 const API = process.env.VITE_API_PROXY || 'http://localhost:3001';
 
-// Version för bygget: commit från git (eller COMMIT_SHA) och byggtid.
-// Visas i appen och i /api/health så att det syns vilken version som körs.
-function gitSha() {
-  try {
-    return execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() || null;
-  } catch {
-    return process.env.COMMIT_SHA?.slice(0, 7) || null;
-  }
-}
-const VERSION = { sha: gitSha(), builtAt: new Date().toISOString() };
+// Byggnummer, commit och byggtid. Visas i appen och i /api/health.
+const VERSION = { ...buildInfo(), builtAt: new Date().toISOString() };
 
 export default defineConfig({
   plugins: [

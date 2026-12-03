@@ -146,9 +146,9 @@ Riktiga kundfiler läggs i `kundfiler/`. Mappen ignoreras av git, och testet fö
 
 | Metod | Sökväg | Beskrivning |
 |---|---|---|
-| GET | `/api/health` | Status och datalager |
+| GET | `/api/health` | Status, datalager och vilken version som körs (`version.client` och `version.server`: byggnummer, commit och tid) |
 | GET | `/api/stats` | Nyckeltal för översikten |
-| POST | `/api/imports` | `multipart/form-data` med fältet `files` (flera). Valfritt: `mode=review\|dryrun`, `format`, `customer`, `kind=auto\|order\|forecast` |
+| POST | `/api/imports` | `multipart/form-data` med fältet `files` (flera). Valfritt: `mode=review\|dryrun`, `format`, `customer`, `kind=auto\|order\|forecast`, `duplicates=ask\|import`. En prognosfil som redan lästs in (samma filinnehåll, samma kund och prognosdatum eller samma rader) sparas inte, utan svaret får `duplicate`. Med `duplicates=import` sparas den ändå |
 | POST | `/api/imports/text` | JSON `{ content, name?, format?: auto\|xml\|edifact\|csv\|text, mode?, customer? }` |
 | GET | `/api/imports` | Importlogg |
 | GET | `/api/forecasts` | Inlästa prognoser |
@@ -195,6 +195,7 @@ Appen är **en** Node.js-process. Express serverar både API:et och den byggda R
    - Entry file / start: `server/src/index.js` (eller `npm start`)
 3. **Environment variables**: lägg in värdena från `.env.example` (`DATA_PROVIDER`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `BASIC_AUTH_USER`, `BASIC_AUTH_PASSWORD`). Hostinger sätter `PORT` själv.
 4. Deploy. Varje push till `main` kan sedan driftsättas automatiskt från hPanel.
+5. Kontrollera versionen i sidomenyn ("Build 42 · 3 dec 2026 10:15") eller i `/api/health`. Byggnumret är antalet commits och kräver att bygget har tillgång till `.git`. Annars kan `BUILD_NUMBER` och `COMMIT_SHA` sättas som miljövariabler.
 
 > Använd Supabase i Hostinger. Den lokala JSON-filen kan skrivas över vid ny deploy.
 

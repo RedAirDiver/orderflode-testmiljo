@@ -1,12 +1,8 @@
 import { useEffect, useState } from 'react';
-import { APP_VERSION, api, fmtSize, fmtTime } from '../lib.js';
+import { APP_VERSION, api, fmtBuild, fmtSize, fmtTime } from '../lib.js';
 import { ConfirmButton } from '../components/Shared.jsx';
 
-function fmtVersion(v, verb = 'byggd') {
-  if (!v) return '–';
-  const at = v.builtAt ?? v.startedAt;
-  return `${v.sha ?? 'okänd'}${at ? ` · ${verb} ${new Date(at).toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' })}` : ''}`;
-}
+const fmtVersion = (v) => (v ? `${fmtBuild(v)}${v.sha ? ` · ${v.sha}` : ''}` : '–');
 
 export default function Settings({ health, notify, refresh, version, queue }) {
   const [imports, setImports] = useState([]);
@@ -50,12 +46,12 @@ export default function Settings({ health, notify, refresh, version, queue }) {
               <div><span>Max filstorlek</span><strong>{health.maxUploadMb} MB</strong></div>
               <div><span>Appen i webbläsaren</span><strong>{fmtVersion(APP_VERSION)}</strong></div>
               <div><span>Bygget på servern</span><strong>{fmtVersion(health.version?.client)}</strong></div>
-              <div><span>Servern</span><strong>{fmtVersion(health.version?.server, 'startad')}</strong></div>
+              <div><span>Servern (startad)</span><strong>{fmtVersion(health.version?.server)}</strong></div>
             </div>
           )}
           {stale && (
             <div className="alert alert-info" style={{ marginTop: 12 }}>
-              Webbläsaren kör en äldre version av appen ({APP_VERSION.sha}) än den som finns på servern ({health.version.client.sha}). <button type="button" className="btn btn-sm" onClick={() => window.location.reload()}>Ladda om sidan</button>
+              Webbläsaren kör en äldre version av appen ({fmtBuild(APP_VERSION)}) än den som finns på servern ({fmtBuild(health.version.client)}). <button type="button" className="btn btn-sm" onClick={() => window.location.reload()}>Ladda om sidan</button>
             </div>
           )}
           {health?.error && <div className="alert alert-error" style={{ marginTop: 12 }}>{health.error}</div>}

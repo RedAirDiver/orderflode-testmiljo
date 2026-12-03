@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { DEV_TYPES, fileChangePct, fmtDate, fmtNum, fmtPct, fmtShort, fmtSpan, go, isoWeek, isoWeekKeyOf, weekStart } from '../lib.js';
+import { DEV_TYPES, duplicateText, fileChangePct, fmtDate, fmtNum, fmtPct, fmtShort, fmtSpan, go, isoWeek, isoWeekKeyOf, weekStart } from '../lib.js';
 import { CompareChart, Dropzone, Kpi, SeverityBadge } from '../components/Shared.jsx';
 import { IconSearch, IconUpload } from '../components/Icons.jsx';
 import { itemProgress } from '../useImportQueue.js';
@@ -140,11 +140,11 @@ export default function Overview({ summary, forecasts, deviations, loadError, qu
                     <div key={it.id} className="mini-file">
                       <span className="chip">{it.label}</span>
                       <div style={{ minWidth: 0 }}>
-                        <div className="q-top"><span className="q-name">{it.name}</span><span className={`q-state ${bad ? 'bad' : ''}`} style={{ fontSize: 14 }}>{bad ? 'Stoppad' : it.state === 'done' ? 'Klar' : it.state === 'queued' ? 'I kö' : `${pct} %`}</span></div>
+                        <div className="q-top"><span className="q-name">{it.name}</span><span className={`q-state ${bad || it.state === 'duplicate' ? 'bad' : ''}`} style={{ fontSize: 14 }}>{bad ? 'Stoppad' : { done: 'Klar', queued: 'I kö', duplicate: 'Redan inläst', skipped: 'Överhoppad' }[it.state] ?? `${pct} %`}</span></div>
                         <div className="progress" style={{ margin: '4px 0' }} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={`Tolkning av ${it.name}`}>
                           <span style={{ width: `${pct}%`, background: bad ? 'var(--danger)' : it.state === 'done' ? 'var(--brand-600)' : undefined }} />
                         </div>
-                        <div className={`q-msg ${bad ? 'bad' : ''}`}>{it.state === 'error' ? it.error : it.result ? resultSummary(it.result) : 'Tolkas…'}</div>
+                        <div className={`q-msg ${bad ? 'bad' : ''}`}>{it.state === 'error' ? it.error : it.state === 'duplicate' ? <>{duplicateText(it.result.duplicate)} <a href="#/import">Välj i Filimport</a></> : it.state === 'skipped' ? 'Hoppades över, redan inläst' : it.result ? resultSummary(it.result) : 'Tolkas…'}</div>
                       </div>
                     </div>
                   );

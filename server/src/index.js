@@ -1,11 +1,11 @@
 import path from 'node:path';
 import fs from 'node:fs';
-import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import express from 'express';
 import { createDb } from './db/index.js';
 import { createApiRouter } from './routes/api.js';
+import { buildInfo } from '../../scripts/version.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 dotenv.config({ path: path.join(ROOT, '.env'), quiet: true });
@@ -30,16 +30,9 @@ if (AUTH_USER && AUTH_PASS) {
 
 const dist = path.join(ROOT, 'client/dist');
 
-// Vilken version som körs: serverns commit och starttid, och klientbyggets
-// commit och byggtid (dist/version.json skrivs av Vite vid bygget).
-function gitSha() {
-  try {
-    return execSync('git rev-parse --short HEAD', { cwd: ROOT, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() || null;
-  } catch {
-    return process.env.COMMIT_SHA?.slice(0, 7) || null;
-  }
-}
-const serverVersion = { sha: gitSha(), startedAt: new Date().toISOString() };
+// Vilken version som körs: serverns byggnummer, commit och starttid, och
+// klientbyggets byggnummer, commit och byggtid (dist/version.json från Vite).
+const serverVersion = { ...buildInfo(), startedAt: new Date().toISOString() };
 function version() {
   let client = null;
   try { client = JSON.parse(fs.readFileSync(path.join(dist, 'version.json'), 'utf8')); } catch { /* inte byggd */ }

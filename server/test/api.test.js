@@ -61,3 +61,16 @@ test('Health visar vilken version som körs', async () => {
     server.close();
   }
 });
+
+test('Byggnummer: från git, eller från BUILD_NUMBER och COMMIT_SHA när git saknas', async () => {
+  const { buildInfo } = await import('../../scripts/version.mjs');
+  const fromGit = buildInfo({});
+  assert.ok(Number.isInteger(fromGit.build) && fromGit.build > 0);
+  assert.match(fromGit.sha, /^[0-9a-f]{7,}$/);
+  const fromEnv = buildInfo({ BUILD_NUMBER: '42', COMMIT_SHA: 'abcdef1234567' });
+  assert.deepEqual(fromEnv, { build: 42, sha: 'abcdef1' });
+  // Ogiltigt BUILD_NUMBER ignoreras, värdena är aldrig undefined
+  const bad = buildInfo({ BUILD_NUMBER: 'x' });
+  assert.notEqual(bad.build, undefined);
+  assert.notEqual(bad.sha, undefined);
+});

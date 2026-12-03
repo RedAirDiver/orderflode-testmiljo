@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { api, fmtDate, fmtNum, fmtPct, fmtPeriod, fmtSize, go, fileChangePct } from '../lib.js';
+import { api, duplicateText, fmtDate, fmtNum, fmtPct, fmtPeriod, fmtSize, fmtWhen, go, fileChangePct } from '../lib.js';
 import { Dropzone, SeverityBadge } from '../components/Shared.jsx';
 import { IconFile, IconX } from '../components/Icons.jsx';
-import { STEPS, currentStep, itemProgress } from '../useImportQueue.js';
+import { FINISHED, STEPS, currentStep, itemProgress } from '../useImportQueue.js';
 import { resultSummary } from './Overview.jsx';
 import { FcStatusBadge } from './Forecast.jsx';
 
@@ -23,15 +23,11 @@ export default function ImportPage({ queue, notify, refresh, forecasts }) {
   const { items, options, setOptions } = queue;
   const [tab, setTab] = useState('files');
   const [paste, setPaste] = useState({ content: '', name: '', format: 'auto' });
-  const [selected, setSelected] = useState(null);
+  // Öppet resultat: filen i kön och vilken prognos i filen. Resultatet visas
+  // direkt under filen, så att "Visa resultat" alltid syns där man klickade.
+  const [open, setOpen] = useState(null);
   const [loadingSamples, setLoadingSamples] = useState(false);
   const [, setTick] = useState(0);
-  const [reveal, setReveal] = useState(0);
-  const [flash, setFlash] = useState(false);
-  const resultRef = useRef(null);
-  // I smalt fönster (en kolumn) visas resultatet direkt under filen i kön
-  const narrow = useMedia('(max-width: 1180px)');
-  const [inlineId, setInlineId] = useState(null);
 
   const customers = useMemo(() => [...new Set((forecasts ?? []).map((f) => f.customer).filter(Boolean))].sort(), [forecasts]);
   const running = items.some((i) => i.state === 'running' || i.state === 'queued');
@@ -43,34 +39,7 @@ export default function ImportPage({ queue, notify, refresh, forecasts }) {
     return () => clearInterval(t);
   }, [running]);
 
-  // Välj senast klara prognos automatiskt
-  useEffect(() => {
-    const last = [...items].reverse().find((i) => i.result?.forecasts?.length || i.result?.orders?.length);
-    if (last && (!selected || !items.some((i) => i.id === selected.itemId))) setSelected({ itemId: last.id, index: 0 });
-  }, [items]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // "Visa resultat": rulla fram resultatpanelen om den inte syns (i smalt
-  // fönster ligger den under kön) och markera den kort.
-  useEffect(() => {
-    const el = resultRef.current;
-    if (!reveal || !el) return undefined;
-    const r = el.getBoundingClientRect();
-    if (r.top < 0 || r.top > window.innerHeight - 160) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    el.focus({ preventScroll: true });
-    setFlash(true);
-    const t = setTimeout(() => setFlash(false), 1400);
-    return () => clearTimeout(t);
-  }, [reveal]);
-  const showResult = (itemId) => {
-    if (narrow) {
-      const open = inlineId === itemId;
-      setInlineId(open ? null : itemId);
-      if (!open) setSelected({ itemId, index: 0 });
-      return;
-    }
-    setSelected({ itemId, index: 0 });
-    setReveal((n) => n + 1);
-  };
+  const toggleResult = (itemId) => setOpen((o) => (o?.itemId === itemId ? null : { itemId, index: 0 }));
 
   const run = runState(items); // räknas om vid varje tick medan kön arbetar
 
@@ -96,8 +65,6 @@ export default function ImportPage({ queue, notify, refresh, forecasts }) {
     queue.enqueueText(paste);
     setPaste({ content: '', name: '', format: 'auto' });
   }
-
-  const sel = items.find((i) => i.id === selected?.itemId);
 
   return (
     <>
@@ -187,12 +154,19 @@ export default function ImportPage({ queue, notify, refresh, forecasts }) {
             </div>
             {items.length === 0 && <div className="empty">Inga filer ännu. Släpp en prognosfil ovan för att starta tolkningen.</div>}
             {items.map((it) => {
-              const inline = narrow && inlineId === it.id && sel?.id === it.id;
+              const isOpen = open?.itemId === it.id && it.state === 'done';
               return (
-                <QueueItem key={it.id} it={it} selected={narrow ? inline : selected?.itemId === it.id} open={inline} onSelect={() => showResult(it.id)} onRemove={() => queue.remove(it.id)} notify={notify}>
-                  {inline && (
+                <QueueItem
+                  key={it.id} it={it} open={isOpen}
+                  onToggle={() => toggleResult(it.id)}
+                  onRemove={() => queue.remove(it.id)}
+                  onSkip={() => queue.skip(it.id)}
+                  onImportAgain={() => queue.importAgain(it.id)}
+                  notify={notify}
+                >
+                  {isOpen && (
                     <InlineResult>
-                      <ResultPanel item={sel} index={selected?.index ?? 0} onIndex={(index) => setSelected({ ...selected, index })} queue={queue} notify={notify} refresh={refresh} />
+                      <ResultPanel item={it} index={open.index} onIndex={(index) => setOpen({ itemId: it.id, index })} queue={queue} notify={notify} refresh={refresh} />
                     </InlineResult>
                   )}
                 </QueueItem>
@@ -210,13 +184,11 @@ export default function ImportPage({ queue, notify, refresh, forecasts }) {
               <div className="mini-stat"><div className="l">Prognosrader</div><div className="v">{fmtNum(run.lines)}</div></div>
               <div className="mini-stat"><div className="l">Avvikelser</div><div className={`v ${run.warnings ? 'danger' : ''}`}>{run.warnings}</div></div>
               <div className="mini-stat"><div className="l">Kunde inte tolkas</div><div className="v">{run.failed}</div></div>
+              <div className="mini-stat"><div className="l">Redan inlästa</div><div className={`v ${run.duplicates ? 'danger' : ''}`}>{run.duplicates}</div></div>
+              <div className="mini-stat"><div className="l">Överhoppade</div><div className="v">{run.skipped}</div></div>
             </div>
+            <p className="muted" style={{ fontSize: 12, margin: '12px 0 0' }}>Klicka på <strong>Visa resultat</strong> vid en fil i kön för att se prognosraderna och avvikelserna som tolkades ur den.</p>
           </div>
-          {!narrow && (
-            <div ref={resultRef} tabIndex={-1} className={`result-wrap ${flash ? 'flash' : ''}`} aria-label="Tolkat resultat">
-              <ResultPanel item={sel} index={selected?.index ?? 0} onIndex={(index) => setSelected({ ...selected, index })} queue={queue} notify={notify} refresh={refresh} />
-            </div>
-          )}
         </div>
       </div>
     </>
@@ -225,8 +197,9 @@ export default function ImportPage({ queue, notify, refresh, forecasts }) {
 
 /** Samlat förlopp för hela kön. */
 function runState(items) {
-  const finished = items.filter((i) => ['done', 'stopped', 'error'].includes(i.state));
-  const results = items.flatMap((i) => i.result?.forecasts ?? []);
+  const finished = items.filter((i) => FINISHED.includes(i.state));
+  // Bara filer som lästs in räknas – inte dubbletter som väntar på beslut
+  const results = items.filter((i) => i.state === 'done').flatMap((i) => i.result?.forecasts ?? []);
   const durations = finished.filter((i) => i.startedAt && i.finishedAt).map((i) => i.finishedAt - i.startedAt);
   const avgMs = durations.length ? durations.reduce((a, b) => a + b, 0) / durations.length : null;
   // Filen som tolkas just nu: stegen ger en grov nivå, tiden mot snittet en jämnare
@@ -248,6 +221,8 @@ function runState(items) {
     finished: finished.length,
     done: items.filter((i) => i.state === 'done').length,
     failed: items.filter((i) => ['stopped', 'error'].includes(i.state)).length,
+    duplicates: items.filter((i) => i.state === 'duplicate').length,
+    skipped: items.filter((i) => i.state === 'skipped').length,
     active: current ? 1 : 0,
     queued,
     running: Boolean(current || queued),
@@ -279,66 +254,79 @@ function RunProgress({ run }) {
             <span className="muted run-eta">{eta}</span>
           </>
         ) : (
-          <span>{run.done} {run.done === 1 ? 'fil tolkad' : 'filer tolkade'} · {fmtNum(run.lines)} prognosrader · {run.warnings} avvikelser{run.failed ? ` · ${run.failed} kunde inte tolkas` : ''}</span>
+          <span>{run.done} {run.done === 1 ? 'fil tolkad' : 'filer tolkade'} · {fmtNum(run.lines)} prognosrader · {run.warnings} avvikelser{run.failed ? ` · ${run.failed} kunde inte tolkas` : ''}{run.duplicates ? ` · ${run.duplicates} redan inlästa, välj vad som ska göras` : ''}</span>
         )}
       </div>
     </section>
   );
 }
 
-/** Sant när media-frågan matchar, och uppdateras när fönstret ändrar storlek. */
-function useMedia(query) {
-  const get = () => typeof window !== 'undefined' && window.matchMedia(query).matches;
-  const [match, setMatch] = useState(get);
-  useEffect(() => {
-    const m = window.matchMedia(query);
-    const on = () => setMatch(m.matches);
-    on();
-    m.addEventListener('change', on);
-    return () => m.removeEventListener('change', on);
-  }, [query]);
-  return match;
-}
-
-/** Resultatet under en fil i kön. Rullas fram när det öppnas. */
+/** Resultatet under en fil i kön. Rullas fram när det öppnas, med filraden kvar överst. */
 function InlineResult({ children }) {
   const ref = useRef(null);
-  useEffect(() => { ref.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, []);
+  useEffect(() => {
+    const el = ref.current;
+    if (el && el.getBoundingClientRect().bottom > window.innerHeight) {
+      (el.closest('.queue-item') ?? el).scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, []);
   return <div ref={ref} className="queue-result" aria-label="Tolkat resultat">{children}</div>;
 }
 
-function QueueItem({ it, selected, open = false, onSelect, onRemove, notify, children }) {
+const STATE_LABEL = { queued: 'I kö', done: 'Klar', stopped: 'Stoppad', error: 'Fel', duplicate: 'Redan inläst', skipped: 'Överhoppad' };
+
+function QueueItem({ it, open, onToggle, onRemove, onSkip, onImportAgain, notify, children }) {
   const bad = ['stopped', 'error'].includes(it.state);
+  const warn = it.state === 'duplicate';
   const pct = Math.round(itemProgress(it) * 100);
   const cur = currentStep(it);
+  const dup = it.result?.duplicate;
   const note = it.state === 'error' ? it.error
-    : it.state === 'queued' ? 'Väntar på ledig tolkare'
+    : it.state === 'queued' ? (it.duplicateOf ? 'Läses in igen – väntar på ledig tolkare' : 'Väntar på ledig tolkare')
       : it.state === 'running' ? `${STEP_LABELS[STEPS[cur ?? 0]]} – ${STEP_LONG[STEPS[cur ?? 0]]}`
-        : resultSummary(it.result) + (it.result && !it.result.saved && it.state === 'done' ? ' · torrkörning, ej sparad' : '');
+        : it.state === 'duplicate' ? `${duplicateText(dup)} Den har inte sparats igen.`
+          : it.state === 'skipped' ? `Hoppades över – filen lästes redan in ${fmtWhen(dup?.createdAt)}.`
+            : resultSummary(it.result)
+              + (it.result && !it.result.saved && it.state === 'done' ? ' · torrkörning, ej sparad' : '')
+              + (it.result?.saved && it.result.duplicate ? ` · inläst igen (fanns sedan ${fmtWhen(it.result.duplicate.createdAt)})` : '')
+              + (!it.result?.saved && it.result?.duplicate ? ` · ${duplicateText(it.result.duplicate)}` : '');
   return (
-    <div className={`queue-item ${open ? 'open' : ''}`}>
+    <div className={`queue-item ${open ? 'open' : ''} ${warn ? 'dup' : ''}`}>
       <div className={`file-icon ${bad ? 'bad' : ''}`}><IconFile size={16} />{it.label}</div>
       <div style={{ minWidth: 0 }}>
         <div className="q-top">
           <span className="q-name" title={it.name}>{it.name}</span>
           <span className="q-size">{fmtSize(it.size)}</span>
-          <span className={`q-state ${bad ? 'bad' : it.state === 'queued' ? 'wait' : ''}`}>
-            {{ queued: 'I kö', running: `${pct} %`, done: 'Klar', stopped: 'Stoppad', error: 'Fel' }[it.state]}
+          <span className={`q-state ${bad || warn ? 'bad' : it.state === 'queued' || it.state === 'skipped' ? 'wait' : ''}`}>
+            {it.state === 'running' ? `${pct} %` : STATE_LABEL[it.state]}
           </span>
         </div>
         <div className="q-bar" role="progressbar" aria-label={`Tolkning av ${it.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
-          <span className={bad ? 'bad' : it.state === 'done' ? 'done' : ''} style={{ width: `${pct}%` }} />
+          <span className={bad || warn ? 'bad' : it.state === 'done' ? 'done' : ''} style={{ width: `${pct}%` }} />
         </div>
         <div className="q-steps">
-          {STEPS.map((k) => <span key={k} className={`q-step ${it.steps[k] ?? ''}`}>{STEP_LABELS[k]}</span>)}
+          {STEPS.map((k) => <span key={k} className={`q-step ${it.steps?.[k] ?? ''}`}>{STEP_LABELS[k]}</span>)}
         </div>
-        <div className={`q-msg ${bad ? 'bad' : ''}`}>{note}</div>
+        <div className={`q-msg ${bad || warn ? 'bad' : ''}`} role={warn ? 'alert' : undefined}>{note}</div>
       </div>
       <div className="q-actions">
-        {it.state === 'done' && <button className={`btn btn-sm ${selected ? 'btn-selected' : ''}`} aria-pressed={selected} aria-expanded={open || undefined} onClick={onSelect}>{open ? 'Dölj resultat' : 'Visa resultat'}</button>}
-        {bad && <button className="btn btn-sm btn-warn" onClick={() => notify('Filen sparas inte. Lägg in prognosen för hand eller välj en annan tolkningsmall.')}>Manuell hantering</button>}
-        {it.state !== 'running' && <button className="btn btn-icon" aria-label={`Ta bort ${it.name} från kön`} onClick={onRemove}><IconX size={14} /></button>}
+        {it.state === 'done' && (
+          <button type="button" className={`btn btn-sm ${open ? 'btn-selected' : ''}`} aria-expanded={open} onClick={onToggle}>
+            {open ? 'Dölj resultat' : 'Visa resultat'}
+          </button>
+        )}
+        {warn && (
+          <>
+            <button type="button" className="btn btn-sm" onClick={onSkip}>Hoppa över</button>
+            <button type="button" className="btn btn-sm btn-primary" onClick={onImportAgain}>Läs in igen</button>
+          </>
+        )}
+        {bad && <button type="button" className="btn btn-sm btn-warn" onClick={() => notify('Filen sparas inte. Lägg in prognosen för hand eller välj en annan tolkningsmall.')}>Manuell hantering</button>}
+        {it.state !== 'running' && <button type="button" className="btn btn-icon" aria-label={`Ta bort ${it.name} från kön`} onClick={onRemove}><IconX size={14} /></button>}
       </div>
+      {warn && dup?.forecastId && (
+        <div className="q-dup-link"><a href={`#/prognoser/${dup.forecastId}`}>Öppna den inlästa prognosen ({dup.fileName}, {fmtWhen(dup.createdAt)})</a></div>
+      )}
       {children}
     </div>
   );

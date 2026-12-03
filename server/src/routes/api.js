@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import express from 'express';
 import multer from 'multer';
 import { parseFile, parseTextInput, FORMATS } from '../parsers/index.js';
@@ -17,6 +18,32 @@ const fixName = (name) => {
   const utf8 = Buffer.from(name, 'latin1').toString('utf8');
   return utf8.includes('�') ? name : utf8;
 };
+
+const sha256 = (data) => createHash('sha256').update(data).digest('hex');
+// duplicates=import läser in filen även om den redan finns; annars stoppas dubbletter så att användaren får välja
+const duplicatesOf = (v) => (v === 'import' ? 'import' : 'ask');
+
+/**
+ * Har samma prognos redan lästs in? I tur och ordning: samma fil (hash av
+ * filinnehållet), samma kund med samma prognosdatum, eller samma kund med
+ * exakt samma prognosrader (t.ex. samma prognos i ett annat format).
+ * Ger den tidigaste träffen, eller null.
+ */
+export function findDuplicate(forecast, fileHash, existing) {
+  const oldest = (list) => [...list].sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? ''))[0];
+  const asDup = (reason, x) => ({ reason, forecastId: x.id, fileName: x.fileName, customer: x.customer, forecastDate: x.forecastDate, createdAt: x.createdAt, status: x.status });
+  const sameFile = fileHash ? existing.filter((x) => x.totals?.fileHash === fileHash) : [];
+  if (sameFile.length) return asDup('file', oldest(sameFile));
+  const sameDate = forecast.customerKey && forecast.forecastDate
+    ? existing.filter((x) => x.customerKey === forecast.customerKey && x.forecastDate === forecast.forecastDate)
+    : [];
+  if (sameDate.length) return asDup('date', oldest(sameDate));
+  const sameLines = forecast.customerKey && forecast.fingerprint
+    ? existing.filter((x) => x.customerKey === forecast.customerKey && x.fingerprint === forecast.fingerprint)
+    : [];
+  if (sameLines.length) return asDup('content', oldest(sameLines));
+  return null;
+}
 
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
@@ -45,13 +72,14 @@ export function createApiRouter(db, { clientBuilt = () => false, version = () =>
     const forceFormat = req.body.format && req.body.format !== 'auto' ? req.body.format : null;
     const customer = req.body.customer?.trim() || null;
     const kind = kindOf(req.body.kind);
+    const duplicates = duplicatesOf(req.body.duplicates);
     if (!req.files?.length) return res.status(400).json({ error: 'Inga filer skickades.' });
 
     const results = [];
     for (const file of req.files) {
       const fileName = fixName(file.originalname);
       const result = await parseFile({ fileName, buffer: file.buffer, forceFormat, kind });
-      results.push(await finish(result, { mode, customer }));
+      results.push(await finish(result, { mode, customer, duplicates, fileHash: sha256(file.buffer) }));
     }
     res.status(mode === 'dryrun' ? 200 : 201).json({ mode, results });
   }));
@@ -67,12 +95,13 @@ export function createApiRouter(db, { clientBuilt = () => false, version = () =>
     const mode = req.body.mode === 'dryrun' ? 'dryrun' : 'review';
     const customer = req.body.customer?.trim() || null;
     const result = await parseTextInput({ content, name: name?.trim() || 'Inklistrad text', forceFormat: format, kind: kindOf(req.body.kind) });
-    res.status(mode === 'dryrun' ? 200 : 201).json({ mode, results: [await finish(result, { mode, customer })] });
+    const fileHash = sha256(String(content));
+    res.status(mode === 'dryrun' ? 200 : 201).json({ mode, results: [await finish(result, { mode, customer, duplicates: duplicatesOf(req.body.duplicates), fileHash })] });
   }));
 
   /** Gemensamt efter tolkning: kundval, dubblettkontroll och sparande. */
-  async function finish(result, { mode, customer }) {
-    if (result.kind === 'forecast') return finishForecasts(result, { mode, customer });
+  async function finish(result, { mode, customer, duplicates = 'ask', fileHash = null }) {
+    if (result.kind === 'forecast') return finishForecasts(result, { mode, customer, duplicates, fileHash });
     if (customer) {
       for (const o of result.orders) {
         if (!o.customer) {
@@ -94,8 +123,9 @@ export function createApiRouter(db, { clientBuilt = () => false, version = () =>
   }
 
   /** Prognoser: kund, dubblett och jämförelse mot kundens förra prognos. */
-  async function finishForecasts(result, { mode, customer }) {
+  async function finishForecasts(result, { mode, customer, duplicates, fileHash }) {
     const all = await db.listForecasts();
+    let duplicate = null;
     for (const f of result.forecasts) {
       f.customerKey = customerKey(f) ?? (customer ? customerKey({ customer }) : null);
       const history = all.filter((x) => x.customerKey && x.customerKey === f.customerKey);
@@ -106,6 +136,7 @@ export function createApiRouter(db, { clientBuilt = () => false, version = () =>
         f.warnings = f.warnings.filter((w) => !w.message.startsWith('Kund framgår inte') && w.message !== 'Kund kunde inte identifieras');
       }
       f.fingerprint = forecastFingerprint(f.lines);
+      duplicate ??= findDuplicate(f, fileHash, all);
       const same = history.find((x) => x.fingerprint === f.fingerprint);
       if (same) f.warnings.push({ severity: 'low', message: `Samma prognos finns redan inläst (${same.fileName}, ${same.source})` });
 
@@ -121,10 +152,15 @@ export function createApiRouter(db, { clientBuilt = () => false, version = () =>
         f.warnings.push(...cmp.warnings);
       }
       f.status = statusFor(f.warnings);
+      f.totals = { ...f.totals, fileHash };
+    }
+    // Redan inläst: spara inte förrän användaren valt att läsa in filen igen
+    if (duplicate && mode !== 'dryrun' && duplicates !== 'import') {
+      return { ...result, duplicate, importId: null, saved: false, rawPreview: undefined };
     }
     const saved = mode === 'dryrun' ? null : await db.saveImport(result, { saveOrders: true });
     result.forecasts.forEach((f, i) => { f.id = saved?.forecastIds[i] ?? null; });
-    return { ...result, importId: saved?.import.id ?? null, saved: Boolean(saved), rawPreview: undefined };
+    return { ...result, duplicate, importId: saved?.import.id ?? null, saved: Boolean(saved), rawPreview: undefined };
   }
 
   // ---- prognoser
