@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, fmtDate, fmtNum, fmtPct, fmtPeriod, fmtSize, go, fileChangePct } from '../lib.js';
 import { Dropzone, SeverityBadge } from '../components/Shared.jsx';
 import { IconFile, IconX } from '../components/Icons.jsx';
@@ -26,6 +26,9 @@ export default function ImportPage({ queue, notify, refresh, forecasts }) {
   const [selected, setSelected] = useState(null);
   const [loadingSamples, setLoadingSamples] = useState(false);
   const [, setTick] = useState(0);
+  const [reveal, setReveal] = useState(0);
+  const [flash, setFlash] = useState(false);
+  const resultRef = useRef(null);
 
   const customers = useMemo(() => [...new Set((forecasts ?? []).map((f) => f.customer).filter(Boolean))].sort(), [forecasts]);
   const running = items.some((i) => i.state === 'running' || i.state === 'queued');
@@ -42,6 +45,20 @@ export default function ImportPage({ queue, notify, refresh, forecasts }) {
     const last = [...items].reverse().find((i) => i.result?.forecasts?.length || i.result?.orders?.length);
     if (last && (!selected || !items.some((i) => i.id === selected.itemId))) setSelected({ itemId: last.id, index: 0 });
   }, [items]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // "Visa resultat": rulla fram resultatpanelen om den inte syns (i smalt
+  // fönster ligger den under kön) och markera den kort.
+  useEffect(() => {
+    const el = resultRef.current;
+    if (!reveal || !el) return undefined;
+    const r = el.getBoundingClientRect();
+    if (r.top < 0 || r.top > window.innerHeight - 160) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    el.focus({ preventScroll: true });
+    setFlash(true);
+    const t = setTimeout(() => setFlash(false), 1400);
+    return () => clearTimeout(t);
+  }, [reveal]);
+  const showResult = (itemId) => { setSelected({ itemId, index: 0 }); setReveal((n) => n + 1); };
 
   const run = runState(items); // räknas om vid varje tick medan kön arbetar
 
@@ -157,7 +174,7 @@ export default function ImportPage({ queue, notify, refresh, forecasts }) {
               {run.finished > 0 && <button className="link-btn" onClick={queue.clearDone}>Rensa klara</button>}
             </div>
             {items.length === 0 && <div className="empty">Inga filer ännu. Släpp en prognosfil ovan för att starta tolkningen.</div>}
-            {items.map((it) => <QueueItem key={it.id} it={it} selected={selected?.itemId === it.id} onSelect={() => setSelected({ itemId: it.id, index: 0 })} onRemove={() => queue.remove(it.id)} notify={notify} />)}
+            {items.map((it) => <QueueItem key={it.id} it={it} selected={selected?.itemId === it.id} onSelect={() => showResult(it.id)} onRemove={() => queue.remove(it.id)} notify={notify} />)}
           </div>
           <p className="foot-note">Filerna tolkas på servern och sparas i testmiljöns databas. Använd endast testdata.</p>
         </div>
@@ -172,7 +189,9 @@ export default function ImportPage({ queue, notify, refresh, forecasts }) {
               <div className="mini-stat"><div className="l">Kunde inte tolkas</div><div className="v">{run.failed}</div></div>
             </div>
           </div>
-          <ResultPanel item={sel} index={selected?.index ?? 0} onIndex={(index) => setSelected({ ...selected, index })} queue={queue} notify={notify} refresh={refresh} />
+          <div ref={resultRef} tabIndex={-1} className={`result-wrap ${flash ? 'flash' : ''}`} aria-label="Tolkat resultat">
+            <ResultPanel item={sel} index={selected?.index ?? 0} onIndex={(index) => setSelected({ ...selected, index })} queue={queue} notify={notify} refresh={refresh} />
+          </div>
         </div>
       </div>
     </>

@@ -429,3 +429,6 @@ td.file-cell a { text-decoration: none; }
   .chart-split { grid-template-columns: 1fr; }
   .period-detail { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 14px; }
 }
+.result-wrap { scroll-margin-top: 16px; border-radius: var(--radius); outline: none; }
+.result-wrap .card { transition: box-shadow 0.3s, border-color 0.3s; }
+.result-wrap.flash .card { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-100); }
