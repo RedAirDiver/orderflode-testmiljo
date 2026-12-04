@@ -341,6 +341,11 @@ function wideTable(rows, map, periods, periodCols, above) {
 
 // ------------------------------------------------------------ PDF / text ---
 const TYPE_RE = /^(Prognos|Prognosorder|Fast order|Fast|Order|Avrop|Bekräftad|Planerad|Forecast|Firm|Planned)$/i;
+// Bara prognosrader läses in. Order, fasta avrop och redan gjorda leveranser hoppas över.
+export const FORECAST_TYPE_RE = /^(Prognos|Prognosorder|Planerad|Forecast|Planned)$/i;
+export const ORDER_TYPE_RE = /^(Fast order|Fast|Order|Avrop|Bekräftad|Firm)$/i;
+// Avsnittet med redan levererat (t.ex. "Senaste leveranserna" med Ankomstdatum)
+const DELIVERED_RE = /^(Senaste(\s+leveranserna)?|leveranserna|Levererat|Leveranser|Ankomstdatum:?)$/i;
 const ROW_RE = /^(\d{4}-\d{2}-\d{2})\s+(-?\d{1,3}(?:[  ]\d{3})*(?:,\d+)?|-?\d+(?:[.,]\d+)?)\s+([A-Za-zÅÄÖåäö]{1,5})\b\s*(.*)$/;
 const ART_RE = /^([A-Z0-9][A-Z0-9\-./]{1,})\s+(\S.*)$/;
 const SUM_RE = /^(Prognos|Fast order|Fast|Order|Avrop|Totalt|Forecast|Firm)\s+(-?\d{1,3}(?:[  ]\d{3})*(?:,\d+)?)\s+([A-Za-zÅÄÖåäö]{1,5})$/i;
@@ -365,6 +370,7 @@ export function parseForecastText(text) {
 
   const out = [];
   const sums = {};
+  const skipped = { order: 0, delivered: 0 };
   let current = null;
   let type = 'Prognos';
   let inSums = false;
@@ -374,11 +380,21 @@ export function parseForecastText(text) {
     if (/^Artikelsummor$/i.test(l)) { inSums = true; continue; }
     if (inSums) {
       const s = l.match(SUM_RE);
-      if (s && current) { sums[current.sku] = (sums[current.sku] ?? 0) + parseNumber(s[2]); continue; }
+      if (s && current) {
+        // Bara prognossumman jämförs med raderna; ordersumman hör till rader som inte läses in
+        if (FORECAST_TYPE_RE.test(s[1])) sums[current.sku] = (sums[current.sku] ?? 0) + parseNumber(s[2]);
+        continue;
+      }
       inSums = false;
     }
     if (TYPE_RE.test(l)) { type = l; continue; }
+    if (DELIVERED_RE.test(l)) { type = 'Levererat'; continue; }
     const r = l.match(ROW_RE);
+    if (r && current && !FORECAST_TYPE_RE.test(type)) {
+      if (type === 'Levererat') skipped.delivered++; else skipped.order++;
+      continue;
+    }
+    if (/^Ankomstdatum\b/i.test(l)) { skipped.delivered++; continue; }
     if (r && current) {
       const rest = r[4].split(/\s+/).filter(Boolean);
       out.push({
@@ -400,7 +416,7 @@ export function parseForecastText(text) {
       type = 'Prognos';
     }
   }
-  return [{ planNumber, customer, customerNumber, supplierNumber, forecastDate, lines: out, articleSums: sums }];
+  return [{ planNumber, customer, customerNumber, supplierNumber, forecastDate, lines: out, articleSums: sums, skipped }];
 }
 
 // ------------------------------------------------------------ normalisering ---
@@ -411,7 +427,10 @@ export function finalizeForecast(raw, { today = new Date().toISOString().slice(0
   const R = FORECAST_RULES;
   const warnings = [];
   const forecastDate = parseAnyDate(raw.forecastDate);
-  const lines = (raw.lines ?? []).map((l) => {
+  // Rader av ordertyp (fast order, avrop) i Excel, CSV och XML hoppas också över
+  const skippedOrder = (raw.skipped?.order ?? 0) + (raw.lines ?? []).filter((l) => ORDER_TYPE_RE.test(String(l.type ?? '').trim())).length;
+  const skippedDelivered = raw.skipped?.delivered ?? 0;
+  const lines = (raw.lines ?? []).filter((l) => !ORDER_TYPE_RE.test(String(l.type ?? '').trim())).map((l) => {
     const quantity = typeof l.quantity === 'number' ? l.quantity : parseNumber(l.quantity);
     const prev = l.prevQuantity === undefined || l.prevQuantity === null || l.prevQuantity === '' ? null : parseNumber(l.prevQuantity);
     return {
@@ -492,6 +511,14 @@ export function finalizeForecast(raw, { today = new Date().toISOString().slice(0
   if (count(hasFlag('Dubblettrad'))) warnings.push(warn('medium', `${count(hasFlag('Dubblettrad'))} dubblettrader (samma artikel, datum och mottagare)`));
   const otherUnits = [...new Set(lines.filter((l) => l.unit !== 'ST').map((l) => l.unit))];
   if (otherUnits.length) warnings.push(warn('low', `Annan enhet än styck: ${otherUnits.join(', ')} (${count((l) => l.unit !== 'ST')} rader)`));
+
+  if (skippedOrder || skippedDelivered) {
+    const parts = [
+      skippedOrder && `${skippedOrder} ${skippedOrder === 1 ? 'orderrad' : 'orderrader'}`,
+      skippedDelivered && `${skippedDelivered} ${skippedDelivered === 1 ? 'rad med redan gjord leverans' : 'rader med redan gjorda leveranser'}`,
+    ].filter(Boolean);
+    warnings.push(warn('low', `${parts.join(' och ')} lästes inte in – bara prognosrader räknas`));
+  }
 
   // Artikelsummor i PDF ska stämma med raderna
   for (const [sku, sum] of Object.entries(raw.articleSums ?? {})) {

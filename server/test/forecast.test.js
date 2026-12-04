@@ -135,3 +135,61 @@ test('Riktiga kundfiler tolkas utan fel (endast lokalt)', { skip: !fs.existsSync
     assert.ok(r.forecasts[0].lines.length > 0, name);
   }
 });
+
+test('Leveransplan: bara Prognos-avsnittet läses in, inte Order eller Senaste leveranserna', async () => {
+  const { parseForecastText, finalizeForecast } = await import('../src/parsers/forecast.js');
+  const text = [
+    'Leveransplan 6545 Leverantörsnummer Sida',
+    '901171 3/29',
+    'Utskriftsdatum',
+    '2026-01-28',
+    'Ert momsreg.nr Vårt kundnr Vår referens',
+    'SE556587918501 50817',
+    '3128001316 Rubber cloth',
+    'Order',
+    '2026-02-24 8,00 ST 336394 10 3',
+    'Prognos',
+    '2026-04-14 8,00 ST #1044866',
+    '2026-06-16 8,00 ST #1044867',
+    '2026-08-18 8,00 ST #1044868',
+    'Senaste',
+    'leveranserna',
+    'Ankomstdatum: 2025-09-23 8,00 ST 330973 10',
+    'Ankomstdatum: 2025-10-07 8,00 ST 332261 10',
+    'Artikelsummor',
+    'Order 8,00 ST',
+    'Prognos 24,00 ST',
+    '3128061800 GASKET',
+    'Order',
+    '2026-02-10 5,00 ST 336400 10 1',
+    'Senaste leveranserna',
+    '2026-01-20 5,00 ST 335020 10',
+    'Prognos',
+    '2026-05-05 5,00 ST #1044900',
+  ].join('\n');
+  const [raw] = parseForecastText(text);
+  const f = finalizeForecast(raw, { today: '2026-01-28' });
+  assert.deepEqual(f.lines.map((l) => [l.sku, l.date, l.quantity, l.ref]), [
+    ['3128001316', '2026-04-14', 8, '#1044866'],
+    ['3128001316', '2026-06-16', 8, '#1044867'],
+    ['3128001316', '2026-08-18', 8, '#1044868'],
+    ['3128061800', '2026-05-05', 5, '#1044900'],
+  ]);
+  assert.ok(f.lines.every((l) => l.type === 'Prognos'));
+  assert.equal(f.supplierNumber, '901171');
+  assert.equal(f.customerNumber, '50817');
+  // Prognossumman stämmer; ordersumman jämförs inte
+  assert.ok(!f.warnings.some((w) => w.message.startsWith('Artikelsumma')));
+  assert.ok(f.warnings.some((w) => w.severity === 'low' && /2 orderrader och 3 rader med redan gjorda leveranser/.test(w.message)));
+});
+
+test('Rader av ordertyp i kalkylblad hoppas över', async () => {
+  const { finalizeForecast } = await import('../src/parsers/forecast.js');
+  const f = finalizeForecast({ forecastDate: '2026-12-01', lines: [
+    { sku: 'A', date: '2027-01-10', quantity: 5, unit: 'ST', type: 'Fast order' },
+    { sku: 'A', date: '2027-02-10', quantity: 6, unit: 'ST', type: 'Prognos' },
+    { sku: 'B', date: '2027-02-10', quantity: 7, unit: 'ST' },
+  ] }, { today: '2026-12-01' });
+  assert.deepEqual(f.lines.map((l) => [l.sku, l.quantity]), [['A', 6], ['B', 7]]);
+  assert.ok(f.warnings.some((w) => /1 orderrad lästes inte in/.test(w.message)));
+});
