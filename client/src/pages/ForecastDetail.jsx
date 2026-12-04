@@ -14,6 +14,7 @@ export default function ForecastDetail({ id, notify, refresh }) {
   const [q, setQ] = useState('');
   const [limit, setLimit] = useState(300);
   const [name, setName] = useState('');
+  const [open, setOpen] = useState(() => new Set());
 
   useEffect(() => { api.forecast(id).then(setF).catch((e) => setError(e.message)); }, [id]);
 
@@ -29,6 +30,42 @@ export default function ForecastDetail({ id, notify, refresh }) {
       .filter((l) => !only || (only === '*' ? l.flags.some(isDev) : l.flags.some((fl) => fl.startsWith(only))))
       .filter((l) => !needle || [l.sku, l.description, l.site].some((v) => v?.toLowerCase().includes(needle)));
   }, [f, only, q]);
+
+  // En rad per artikelnummer med totaler; raderna under fälls ut vid klick.
+  const groups = useMemo(() => {
+    const m = new Map();
+    for (const l of lines) {
+      let g = m.get(l.sku);
+      if (!g) m.set(l.sku, g = { sku: l.sku, lines: [] });
+      g.lines.push(l);
+    }
+    return [...m.values()].map((g) => {
+      const qty = {}; const prev = {};
+      let hasPrev = false;
+      for (const l of g.lines) {
+        const u = l.unit ?? '';
+        qty[u] = (qty[u] ?? 0) + (l.quantity ?? 0);
+        if (l.prevQuantity !== null && l.prevQuantity !== undefined) { prev[u] = (prev[u] ?? 0) + l.prevQuantity; hasPrev = true; }
+      }
+      const dates = g.lines.map((l) => l.date).filter(Boolean).sort();
+      const flags = {};
+      for (const l of g.lines) for (const fl of l.flags) { const k = fl.replace(/\s[+-−]?\d.*$/, ''); flags[k] = (flags[k] ?? 0) + 1; }
+      const first = g.lines[0];
+      return {
+        ...g, qty, prev: hasPrev ? prev : null,
+        description: g.lines.find((l) => l.description)?.description ?? '',
+        supplierSku: first.supplierSku,
+        sites: [...new Set(g.lines.map((l) => l.site).filter(Boolean))],
+        from: dates[0], to: dates[dates.length - 1],
+        flags: Object.entries(flags).sort((a, b) => b[1] - a[1]),
+      };
+    });
+  }, [lines]);
+
+  const toggle = (sku) => setOpen((o) => { const n = new Set(o); n.has(sku) ? n.delete(sku) : n.add(sku); return n; });
+  const allOpen = groups.length > 0 && groups.every((g) => open.has(g.sku));
+  const units = (m) => Object.entries(m).map(([u, v]) => `${fmtNum(v)}${u ? ` ${u}` : ''}`).join(' · ');
+  const single = (m) => Object.keys(m).length === 1;
 
   if (error) return <div className="card alert alert-error">{error}</div>;
   if (!f) return <div className="card empty">Laddar…</div>;
@@ -129,7 +166,10 @@ export default function ForecastDetail({ id, notify, refresh }) {
         )}
 
         <div className="card">
-          <div className="card-head"><h2>Prognosrader</h2><span className="meta">{fmtNum(lines.length)} av {fmtNum(f.lines.length)}</span></div>
+          <div className="card-head">
+            <h2>Prognosrader</h2>
+            <span className="meta">{fmtNum(groups.length)} artiklar · {fmtNum(lines.length)} av {fmtNum(f.lines.length)} rader</span>
+          </div>
           <div className="fc-toolbar">
             <form className="search" onSubmit={(e) => e.preventDefault()}>
               <input placeholder="Sök artikel, benämning eller mottagare" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Sök rad" />
@@ -139,27 +179,53 @@ export default function ForecastDetail({ id, notify, refresh }) {
               <button className={only === '*' ? 'on' : ''} onClick={() => setOnly('*')}>Avvikelser</button>
               {flagCounts.map(([k, n]) => <button key={k} className={only === k ? 'on' : ''} onClick={() => setOnly(k)}>{k}<small>{n}</small></button>)}
             </div>
+            <button className="btn" style={{ marginLeft: 'auto' }} disabled={!groups.length}
+              onClick={() => setOpen(allOpen ? new Set() : new Set(groups.map((g) => g.sku)))}>
+              {allOpen ? 'Fäll ihop alla' : 'Fäll ut alla'}
+            </button>
           </div>
           <div className="table-wrap">
-            <table>
+            <table className="sku-groups">
               <thead><tr><th>Artikel</th><th>Benämning</th>{f.sites.length > 0 && <th>Mottagare</th>}<th>Leveransdatum</th><th className="num">Antal</th><th className="num">Föreg.</th><th>Enhet</th><th>Flaggor</th></tr></thead>
-              <tbody>
-                {lines.slice(0, limit).map((l) => (
-                  <tr key={l.id ?? l.lineNo}>
-                    <td><strong>{l.sku}</strong>{l.supplierSku && <div className="muted fc-desc">Vårt: {l.supplierSku}</div>}</td>
-                    <td className="fc-desc">{l.description ?? ''}</td>
-                    {f.sites.length > 0 && <td className="fc-desc">{l.site}</td>}
-                    <td style={{ whiteSpace: 'nowrap' }}>{l.date ?? '–'}</td>
-                    <td className="num"><strong>{fmtNum(l.quantity)}</strong></td>
-                    <td className="num muted">{l.prevQuantity === null ? '' : fmtNum(l.prevQuantity)}</td>
-                    <td>{l.unit}</td>
-                    <td>{l.flags.map((fl) => <span key={fl} className={`badge ${isDev(fl) ? 'flag-bad' : 'flag-info'}`} style={{ marginRight: 4 }}>{fl}</span>)}</td>
-                  </tr>
-                ))}
-              </tbody>
+              {groups.slice(0, limit).map((g) => {
+                const isOpen = open.has(g.sku);
+                return (
+                  <tbody key={g.sku} className={isOpen ? 'open' : ''}>
+                    <tr className="clickable sku-total" onClick={() => toggle(g.sku)} aria-expanded={isOpen}>
+                      <td>
+                        <button type="button" className="sku-toggle" aria-label={isOpen ? `Fäll ihop ${g.sku}` : `Fäll ut ${g.sku}`}
+                          onClick={(e) => { e.stopPropagation(); toggle(g.sku); }}>
+                          <span className="chev" aria-hidden="true">›</span>
+                        </button>
+                        <strong>{g.sku}</strong>
+                        <div className="muted fc-desc">{fmtNum(g.lines.length)} {g.lines.length === 1 ? 'rad' : 'rader'}{g.supplierSku ? ` · Vårt: ${g.supplierSku}` : ''}</div>
+                      </td>
+                      <td className="fc-desc">{g.description}</td>
+                      {f.sites.length > 0 && <td className="fc-desc">{g.sites.length > 1 ? `${g.sites.length} mottagare` : g.sites[0] ?? ''}</td>}
+                      <td style={{ whiteSpace: 'nowrap' }}>{!g.from ? '–' : g.from === g.to ? g.from : `${g.from} – ${g.to}`}</td>
+                      <td className="num"><strong>{single(g.qty) ? fmtNum(Object.values(g.qty)[0]) : units(g.qty)}</strong></td>
+                      <td className="num muted">{!g.prev ? '' : single(g.prev) ? fmtNum(Object.values(g.prev)[0]) : units(g.prev)}</td>
+                      <td>{single(g.qty) ? Object.keys(g.qty)[0] : 'Flera'}</td>
+                      <td>{g.flags.map(([k, n]) => <span key={k} className={`badge ${isDev(k) ? 'flag-bad' : 'flag-info'}`} style={{ marginRight: 4 }}>{k}{n > 1 ? ` ×${n}` : ''}</span>)}</td>
+                    </tr>
+                    {isOpen && g.lines.map((l) => (
+                      <tr key={l.id ?? l.lineNo} className="sku-line">
+                        <td><span className="muted">{l.sku}</span>{l.supplierSku && <div className="muted fc-desc">Vårt: {l.supplierSku}</div>}</td>
+                        <td className="fc-desc">{l.description ?? ''}</td>
+                        {f.sites.length > 0 && <td className="fc-desc">{l.site}</td>}
+                        <td style={{ whiteSpace: 'nowrap' }}>{l.date ?? '–'}</td>
+                        <td className="num">{fmtNum(l.quantity)}</td>
+                        <td className="num muted">{l.prevQuantity === null ? '' : fmtNum(l.prevQuantity)}</td>
+                        <td>{l.unit}</td>
+                        <td>{l.flags.map((fl) => <span key={fl} className={`badge ${isDev(fl) ? 'flag-bad' : 'flag-info'}`} style={{ marginRight: 4 }}>{fl}</span>)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                );
+              })}
             </table>
           </div>
-          {lines.length > limit && <div style={{ textAlign: 'center', marginTop: 12 }}><button className="btn" onClick={() => setLimit(limit + 600)}>Visa fler ({fmtNum(lines.length - limit)} kvar)</button></div>}
+          {groups.length > limit && <div style={{ textAlign: 'center', marginTop: 12 }}><button className="btn" onClick={() => setLimit(limit + 300)}>Visa fler artiklar ({fmtNum(groups.length - limit)} kvar)</button></div>}
         </div>
       </div>
     </>
