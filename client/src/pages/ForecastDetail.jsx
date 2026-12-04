@@ -12,7 +12,8 @@ export default function ForecastDetail({ id, notify, refresh }) {
   const [error, setError] = useState(null);
   const [only, setOnly] = useState('');
   const [q, setQ] = useState('');
-  const [limit, setLimit] = useState(300);
+  const [perPage, setPerPage] = useState(25);
+  const [page, setPage] = useState(1);
   const [name, setName] = useState('');
   const [open, setOpen] = useState(() => new Set());
 
@@ -62,8 +63,15 @@ export default function ForecastDetail({ id, notify, refresh }) {
     });
   }, [lines]);
 
+  // Börja om på sida 1 när sökning, filter eller sidstorlek ändras.
+  useEffect(() => { setPage(1); }, [q, only, perPage]);
+  const pages = Math.max(1, Math.ceil(groups.length / perPage));
+  const cur = Math.min(page, pages);
+  const shown = groups.slice((cur - 1) * perPage, cur * perPage);
+
+  const allOpen = shown.length > 0 && shown.every((g) => open.has(g.sku));
   const toggle = (sku) => setOpen((o) => { const n = new Set(o); n.has(sku) ? n.delete(sku) : n.add(sku); return n; });
-  const allOpen = groups.length > 0 && groups.every((g) => open.has(g.sku));
+  
   const units = (m) => Object.entries(m).map(([u, v]) => `${fmtNum(v)}${u ? ` ${u}` : ''}`).join(' · ');
   const single = (m) => Object.keys(m).length === 1;
 
@@ -180,14 +188,14 @@ export default function ForecastDetail({ id, notify, refresh }) {
               {flagCounts.map(([k, n]) => <button key={k} className={only === k ? 'on' : ''} onClick={() => setOnly(k)}>{k}<small>{n}</small></button>)}
             </div>
             <button className="btn" style={{ marginLeft: 'auto' }} disabled={!groups.length}
-              onClick={() => setOpen(allOpen ? new Set() : new Set(groups.map((g) => g.sku)))}>
+              onClick={() => setOpen(allOpen ? new Set() : new Set(shown.map((g) => g.sku)))}>
               {allOpen ? 'Fäll ihop alla' : 'Fäll ut alla'}
             </button>
           </div>
           <div className="table-wrap">
             <table className="sku-groups">
               <thead><tr><th>Artikel</th><th>Benämning</th>{f.sites.length > 0 && <th>Mottagare</th>}<th>Leveransdatum</th><th className="num">Antal</th><th className="num">Föreg.</th><th>Enhet</th><th>Flaggor</th></tr></thead>
-              {groups.slice(0, limit).map((g) => {
+              {shown.map((g) => {
                 const isOpen = open.has(g.sku);
                 return (
                   <tbody key={g.sku} className={isOpen ? 'open' : ''}>
@@ -225,7 +233,24 @@ export default function ForecastDetail({ id, notify, refresh }) {
               })}
             </table>
           </div>
-          {groups.length > limit && <div style={{ textAlign: 'center', marginTop: 12 }}><button className="btn" onClick={() => setLimit(limit + 300)}>Visa fler artiklar ({fmtNum(groups.length - limit)} kvar)</button></div>}
+          {groups.length > 0 && (
+            <div className="pager">
+              <label className="pager-size">Visa
+                <select value={perPage} onChange={(e) => setPerPage(Number(e.target.value))} aria-label="Artiklar per sida">
+                  {[25, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
+                </select>
+                per sida
+              </label>
+              <span className="pager-info">{fmtNum((cur - 1) * perPage + 1)}–{fmtNum(Math.min(cur * perPage, groups.length))} av {fmtNum(groups.length)} artiklar</span>
+              <div className="pager-nav">
+                <button className="btn" onClick={() => setPage(1)} disabled={cur === 1} aria-label="Första sidan">«</button>
+                <button className="btn" onClick={() => setPage(cur - 1)} disabled={cur === 1}>‹ Föregående</button>
+                <span className="pager-page">Sida {cur} av {pages}</span>
+                <button className="btn" onClick={() => setPage(cur + 1)} disabled={cur === pages}>Nästa ›</button>
+                <button className="btn" onClick={() => setPage(pages)} disabled={cur === pages} aria-label="Sista sidan">»</button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </>

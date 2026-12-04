@@ -450,3 +450,12 @@ td.file-cell a { text-decoration: none; }
 .sku-toggle .chev { display: inline-block; font-size: 18px; line-height: 1; transition: transform .15s; }
 tbody.open .sku-toggle .chev { transform: rotate(90deg); }
 .sku-groups .sku-total td:first-child .fc-desc { margin-left: 22px; }
+
+/* Sidbläddring */
+.pager { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-top: 14px; font-size: 13px; color: var(--muted, #5B6B78); }
+.pager-size { display: inline-flex; align-items: center; gap: 8px; }
+.pager-size select { height: 34px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font: inherit; color: inherit; }
+.pager-nav { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.pager-nav .btn { min-height: 34px; }
+.pager-nav .btn:disabled { opacity: .45; cursor: default; }
+.pager-page { padding: 0 6px; white-space: nowrap; }
