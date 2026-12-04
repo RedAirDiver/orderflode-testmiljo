@@ -53,10 +53,10 @@ h1, h2, h3 { margin: 0; }
   background: var(--surface); border-right: 1px solid var(--line);
   display: flex; flex-direction: column; padding: 18px 12px;
 }
-.brand { display: flex; gap: 10px; align-items: center; padding: 0 8px 22px; text-decoration: none; color: inherit; }
-.brand-mark { width: 40px; height: auto; aspect-ratio: 2428 / 3050; flex: none; display: block; }
+.brand { display: flex; flex-direction: column; gap: 10px; align-items: stretch; padding: 0 4px 22px; text-decoration: none; color: inherit; }
+.brand-mark { width: 100%; height: auto; aspect-ratio: 1190.55 / 841.89; display: block; border-radius: 10px; }
+.brand .brand-name { text-align: center; }
 .brand-name { font: 700 19px/1 var(--font-display); letter-spacing: 0.03em; color: var(--brand); }
-.brand-sub { font-size: 12px; color: var(--ink-2); }
 
 .nav { display: flex; flex-direction: column; gap: 2px; }
 .nav a {

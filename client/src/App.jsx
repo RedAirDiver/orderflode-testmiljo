@@ -78,9 +78,9 @@ export default function App() {
   return (
     <div className="app">
       <aside className="sidebar">
-        <a className="brand" href="#/oversikt">
+        <a className="brand" href="#/oversikt" aria-label="Prognosflöde – till översikten">
           <BrandMark />
-          <div><div className="brand-name">PROGNOSFLÖDE</div><div className="brand-sub">IP Industriprodukter</div></div>
+          <div className="brand-name">PROGNOSFLÖDE</div>
         </a>
         <nav className="nav">
           {NAV.map(({ path, label, icon: Icon, count, pill }) => (
