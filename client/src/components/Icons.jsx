@@ -17,9 +17,5 @@ export const IconFile = (p) => <Svg {...p}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2
 export const IconX = (p) => <Svg {...p}><path d="M18 6 6 18M6 6l12 12" /></Svg>;
 export const IconClipboard = (p) => <Svg {...p}><rect x="8" y="2" width="8" height="4" rx="1" /><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" /></Svg>;
 
-export const BrandMark = () => (
-  <svg className="brand-mark" viewBox="0 0 34 34" aria-hidden="true">
-    <rect width="34" height="34" rx="6" fill="#00638E" />
-    <path d="M8 8h4.5v18H8zM15 8h6.5a5.5 5.5 0 0 1 0 11h-2v7H15zm4.5 4.3v2.4h1.8a1.2 1.2 0 0 0 0-2.4z" fill="#fff" />
-  </svg>
-);
+// IP Industriprodukters logga (client/public/logga.svg)
+export const BrandMark = () => <img className="brand-mark" src="/logga.svg" alt="IP Industriprodukter" />;
