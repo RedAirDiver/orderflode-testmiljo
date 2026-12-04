@@ -460,3 +460,10 @@ tbody.open .sku-toggle .chev { transform: rotate(90deg); }
 .pager-nav .btn:disabled { opacity: .45; cursor: default; }
 .pager-page { padding: 0 6px; white-space: nowrap; }
 .pager-top { margin: 0 0 12px; }
+
+/* Kundkopplingar */
+.links-table td { vertical-align: top; }
+.link-form { display: flex; gap: 8px; align-items: center; }
+.link-form input { flex: 1; min-width: 180px; height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+.link-form input:focus { outline: 2px solid var(--brand); outline-offset: -1px; border-color: transparent; }
+.link-unknown td:first-child { box-shadow: inset 3px 0 0 var(--warn, #D98E04); }

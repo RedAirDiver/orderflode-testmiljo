@@ -115,7 +115,7 @@ export default function ForecastDetail({ id, notify, refresh }) {
     if (!name.trim()) return;
     try {
       setF({ ...(await api.updateForecast(f.id, { customer: name.trim() })) });
-      notify('Kunden är sparad. Nästa prognos med samma leverantörsnummer får samma namn.');
+      notify('Kunden är sparad och kopplad. Nästa prognos med samma nummer får kunden automatiskt.');
       refresh();
     } catch (err) { notify(err.message); }
   }
@@ -156,6 +156,7 @@ export default function ForecastDetail({ id, notify, refresh }) {
                 <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Kundnamn" />
               </label>
               <button className="btn btn-primary" style={{ alignSelf: 'flex-end' }} disabled={!name.trim()}>Spara kund</button>
+              <a href="#/installningar" style={{ alignSelf: 'flex-end', marginBottom: 8, fontSize: 13 }}>Alla kundkopplingar i Inställningar</a>
             </form>
           )}
           {f.warnings.length > 0 && (

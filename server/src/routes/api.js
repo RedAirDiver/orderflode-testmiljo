@@ -108,17 +108,27 @@ export function createApiRouter(db, { clientBuilt = () => false, version = () =>
   /** Efter tolkning: kundval, dubblettkontroll, jämförelse och sparande. */
   const finish = (result, opts) => finishForecasts(result, opts);
 
+  /** Kundkopplingar som karta nyckel → kund. Tom om tabellen saknas. */
+  async function linkMap() {
+    try { return new Map((await db.listCustomerLinks()).map((l) => [l.key, l.customer])); } catch (e) {
+      if (e.missingTable) return new Map();
+      throw e;
+    }
+  }
+
   /** Prognoser: kund, dubblett och jämförelse mot kundens förra prognos. */
   async function finishForecasts(result, { mode, customer, duplicates = 'ask', fileHash = null }) {
-    const [all, imports] = await Promise.all([db.listForecasts(), db.listImports({ limit: 1000 })]);
+    const [all, imports, links] = await Promise.all([db.listForecasts(), db.listImports({ limit: 1000 }), linkMap()]);
     let duplicate = null;
     result.fileHash = fileHash;
     for (const f of result.forecasts) {
       f.customerKey = customerKey(f) ?? (customer ? customerKey({ customer }) : null);
       const history = all.filter((x) => x.customerKey && x.customerKey === f.customerKey);
-      // Kundnamn: från importvalet, annars från tidigare prognoser med samma nyckel
-      const known = customer || (!f.customer ? history.find((x) => x.customer)?.customer : null);
-      if (!f.customer && known) {
+      // Kundnamn: från importvalet, annars kundkopplingen under Inställningar
+      // (gäller även om filen har ett eget namn), annars tidigare prognoser med samma nyckel
+      const linked = f.customerKey ? links.get(f.customerKey) : null;
+      const known = customer || linked || (!f.customer ? history.find((x) => x.customer)?.customer : null);
+      if (known && (!f.customer || linked)) {
         f.customer = known;
         f.warnings = f.warnings.filter((w) => !w.message.startsWith('Kund framgår inte') && w.message !== 'Kund kunde inte identifieras');
       }
@@ -183,7 +193,78 @@ export function createApiRouter(db, { clientBuilt = () => false, version = () =>
     }
     const f = await db.updateForecast(req.params.id, patch);
     if (!f) return res.status(404).json({ error: 'Prognosen finns inte.' });
+    // Kund vald på prognosen: spara som kundkoppling så att nästa prognos matchas automatiskt
+    if (patch.customer && f.customerKey) {
+      try { await db.saveCustomerLink(f.customerKey, patch.customer); } catch (e) { if (!e.missingTable) throw e; }
+      await applyCustomer(f.customerKey, patch.customer);
+    }
     res.json(f);
+  }));
+
+  /** Sätter kundnamnet på alla prognoser med nyckeln. Ger antalet ändrade. */
+  async function applyCustomer(key, customer) {
+    let changed = 0;
+    for (const x of await db.listForecasts({ customerKey: key })) {
+      if (x.customer === customer) continue;
+      const warnings = x.warnings.filter((w) => !w.message.startsWith('Kund framgår inte') && w.message !== 'Kund kunde inte identifieras');
+      const status = x.status === 'approved' || x.status === 'replaced' ? x.status : statusFor(warnings);
+      await db.updateForecast(x.id, { customer, warnings, status });
+      changed++;
+    }
+    return changed;
+  }
+
+  /** Visningsnamn för en kundnyckel. */
+  const keyLabel = (key) => {
+    const [kind, ...rest] = key.split(':');
+    const v = rest.join(':');
+    return kind === 'kund' ? { kind: 'Kundnummer', value: v } : kind === 'lev' ? { kind: 'Vårt lev.nr hos kunden', value: v } : { kind: 'Namn i filen', value: v };
+  };
+
+  // ---- kundkopplingar
+  // Alla kundnycklar som finns i prognoserna eller som har en koppling
+  r.get('/customer-links', wrap(async (req, res) => {
+    let links = []; let ready = true; let message = null;
+    try { links = await db.listCustomerLinks(); } catch (e) {
+      if (!e.missingTable) throw e;
+      ready = false; message = e.message;
+    }
+    const byKey = new Map(links.map((l) => [l.key, { key: l.key, linked: l.customer, updatedAt: l.updatedAt, forecasts: 0, unknown: 0, names: new Set(), latest: null }]));
+    for (const f of await db.listForecasts()) {
+      if (!f.customerKey) continue;
+      let e = byKey.get(f.customerKey);
+      if (!e) byKey.set(f.customerKey, e = { key: f.customerKey, linked: null, updatedAt: null, forecasts: 0, unknown: 0, names: new Set(), latest: null });
+      e.forecasts++;
+      if (f.customer) e.names.add(f.customer); else e.unknown++;
+      if (!e.latest || (f.createdAt ?? '') > (e.latest.createdAt ?? '')) e.latest = { id: f.id, fileName: f.fileName, forecastDate: f.forecastDate, createdAt: f.createdAt };
+    }
+    const items = [...byKey.values()].map((e) => ({ ...e, ...keyLabel(e.key), names: [...e.names] }))
+      .sort((a, b) => (b.unknown > 0) - (a.unknown > 0) || (a.linked ?? a.names[0] ?? '~').localeCompare(b.linked ?? b.names[0] ?? '~', 'sv'));
+    res.json({ ready, message, items });
+  }));
+
+  // Spara koppling och sätt kunden på alla befintliga prognoser med nyckeln
+  r.put('/customer-links', express.json(), wrap(async (req, res) => {
+    const key = String(req.body?.key ?? '').trim();
+    const customer = String(req.body?.customer ?? '').trim();
+    if (!/^(kund|lev|namn):./.test(key)) return res.status(400).json({ error: 'Ogiltig kundnyckel.' });
+    if (!customer) return res.status(400).json({ error: 'Ange kundens namn.' });
+    // Saknas tabellen sätts kunden ändå på prognoserna; nästa import hittar
+    // då namnet via tidigare prognoser med samma nummer.
+    let stored = true;
+    try { await db.saveCustomerLink(key, customer); } catch (e) {
+      if (!e.missingTable) throw e;
+      stored = false;
+    }
+    res.json({ key, customer, stored, updated: await applyCustomer(key, customer) });
+  }));
+
+  // Ta bort koppling. Prognoserna behåller sitt kundnamn.
+  r.delete('/customer-links/:key', wrap(async (req, res) => {
+    try { res.status((await db.deleteCustomerLink(req.params.key)) ? 204 : 404).end(); } catch (e) {
+      if (e.missingTable) return res.status(409).json({ error: e.message });
+      throw e;
+    }
   }));
 
   r.delete('/forecasts/:id', wrap(async (req, res) => {

@@ -120,3 +120,18 @@ create index if not exists oi_forecast_lines_sku_idx on public.oi_forecast_lines
 alter table public.oi_forecasts      enable row level security;
 alter table public.oi_forecast_lines enable row level security;
 grant select, insert, update, delete on public.oi_forecasts, public.oi_forecast_lines to service_role;
+
+-- ---------------------------------------------------------------------------
+-- Kundkopplingar: vilket företag ett kundnummer, vårt leverantörsnummer eller
+-- ett namn i filen gäller. Används vid varje import och hanteras under
+-- Inställningar. Töms inte av "Töm testdata".
+-- ---------------------------------------------------------------------------
+create table if not exists public.oi_customer_links (
+  customer_key  text primary key,    -- kund:<nr> | lev:<vårt lev.nr> | namn:<namn>
+  customer      text not null,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now()
+);
+
+alter table public.oi_customer_links enable row level security;
+grant select, insert, update, delete on public.oi_customer_links to service_role;

@@ -20,6 +20,7 @@ async function load() {
   }
   cache.forecasts ??= [];
   cache.forecastLines ??= [];
+  cache.customerLinks ??= [];
   return cache;
 }
 
@@ -185,8 +186,32 @@ export const localDb = {
     return db.forecasts.length < before;
   },
 
+  // ---- kundkopplingar
+  async listCustomerLinks() {
+    const db = await load();
+    return [...db.customerLinks].sort((a, b) => a.customer.localeCompare(b.customer, 'sv'));
+  },
+
+  async saveCustomerLink(key, customer) {
+    const db = await load();
+    const hit = db.customerLinks.find((l) => l.key === key);
+    if (hit) Object.assign(hit, { customer, updatedAt: now() });
+    else db.customerLinks.push({ key, customer, updatedAt: now() });
+    await persist();
+  },
+
+  async deleteCustomerLink(key) {
+    const db = await load();
+    const before = db.customerLinks.length;
+    db.customerLinks = db.customerLinks.filter((l) => l.key !== key);
+    await persist();
+    return db.customerLinks.length < before;
+  },
+
   async reset() {
-    cache = { imports: [], orders: [], lines: [], forecasts: [], forecastLines: [] };
+    // Kundkopplingar är inställningar, inte testdata – de behålls
+    const customerLinks = (await load()).customerLinks;
+    cache = { imports: [], orders: [], lines: [], forecasts: [], forecastLines: [], customerLinks };
     await persist();
   },
 };

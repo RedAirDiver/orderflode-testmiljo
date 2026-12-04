@@ -17,6 +17,7 @@ const T = {
   lines: 'oi_order_lines',
   forecasts: 'oi_forecasts',
   fcLines: 'oi_forecast_lines',
+  links: 'oi_customer_links',
 };
 
 const forecastToRow = (f, importId) => ({
@@ -256,6 +257,30 @@ export function createSupabaseDb({ url, key }) {
 
     async deleteForecast(id) {
       const data = check(await sb.from(T.forecasts).delete().eq('id', id).select('id'));
+      return data.length > 0;
+    },
+
+    // ---- kundkopplingar
+    async listCustomerLinks() {
+      const { data, error } = await sb.from(T.links).select('*').order('customer');
+      if (error) {
+        // Tabellen saknas tills supabase/schema.sql har körts igen
+        if (error.code === '42P01' || error.code === 'PGRST205' || /oi_customer_links/.test(error.message)) {
+          const e = new Error('Tabellen för kundkopplingar saknas. Kör supabase/schema.sql i Supabase (SQL Editor).');
+          e.missingTable = true;
+          throw e;
+        }
+        throw new Error(`Supabase: ${error.message}`);
+      }
+      return data.map((r) => ({ key: r.customer_key, customer: r.customer, updatedAt: r.updated_at }));
+    },
+
+    async saveCustomerLink(key, customer) {
+      check(await sb.from(T.links).upsert({ customer_key: key, customer, updated_at: new Date().toISOString() }));
+    },
+
+    async deleteCustomerLink(key) {
+      const data = check(await sb.from(T.links).delete().eq('customer_key', key).select('customer_key'));
       return data.length > 0;
     },
 

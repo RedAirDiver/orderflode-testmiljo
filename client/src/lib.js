@@ -34,6 +34,9 @@ export const api = {
   forecastSummary: (group = 'month') => request(`/forecasts/summary?group=${group}`),
   updateForecast: (id, patch) => request(`/forecasts/${id}`, { method: 'PATCH', json: patch }),
   deleteForecast: (id) => request(`/forecasts/${id}`, { method: 'DELETE' }),
+  customerLinks: () => request('/customer-links'),
+  saveCustomerLink: (key, customer) => request('/customer-links', { method: 'PUT', json: { key, customer } }),
+  deleteCustomerLink: (key) => request(`/customer-links/${encodeURIComponent(key)}`, { method: 'DELETE' }),
 };
 
 export const FC_STATUS = {

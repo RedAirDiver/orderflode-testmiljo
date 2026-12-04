@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { APP_VERSION, api, fmtBuild, fmtSize, fmtTime } from '../lib.js';
 import { ConfirmButton } from '../components/Shared.jsx';
+import CustomerLinks from '../components/CustomerLinks.jsx';
 
 const fmtVersion = (v) => (v ? `${fmtBuild(v)}${v.sha ? ` · ${v.sha}` : ''}` : '–');
 
@@ -32,7 +33,7 @@ export default function Settings({ health, notify, refresh, version, queue }) {
       <div className="page-head">
         <div>
           <h1>Inställningar</h1>
-          <p>Anslutning och importlogg för testmiljön. Konfigureras med miljövariabler (se README).</p>
+          <p>Kundkopplingar, anslutning och importlogg för testmiljön.</p>
         </div>
       </div>
       <div className="stack">
@@ -61,6 +62,8 @@ export default function Settings({ health, notify, refresh, version, queue }) {
             </div>
           )}
         </div>
+
+        <CustomerLinks notify={notify} refresh={refresh} version={version} />
 
         <div className="card">
           <div className="card-head"><h2>Format som stöds</h2></div>
