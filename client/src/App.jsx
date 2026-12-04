@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { APP_VERSION, api, fmtBuild, openDeviations } from './lib.js';
 import { useImportQueue } from './useImportQueue.js';
+import ReplaceDialog from './components/ReplaceDialog.jsx';
 import { BrandMark, IconAlert, IconGrid, IconSettings, IconTrend, IconUpload, IconUsers } from './components/Icons.jsx';
 import { Toast } from './components/Shared.jsx';
 import Overview from './pages/Overview.jsx';
@@ -107,6 +108,17 @@ export default function App() {
       </aside>
       <main className="main">{page}</main>
       <Toast message={toast} />
+      {(() => {
+        // Ny prognos som ersätter kundens äldsta: bekräftas med OK, en fil i taget
+        const pending = queue.items.find((i) => i.state === 'confirm');
+        return pending && (
+          <ReplaceDialog
+            key={pending.id} item={pending}
+            onConfirm={() => queue.confirmReplace(pending.id)}
+            onCancel={() => { queue.cancelReplace(pending.id); notify(`${pending.name} lästes inte in. Inget togs bort.`); }}
+          />
+        );
+      })()}
     </div>
   );
 }

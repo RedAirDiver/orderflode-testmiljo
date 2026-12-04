@@ -6,7 +6,7 @@ import { api, guessFormat } from './lib.js';
 
 export const STEPS = ['read', 'format', 'extract', 'match', 'validate'];
 /** Tillstånd där filen är färdigbehandlad i kön. */
-export const FINISHED = ['done', 'stopped', 'error', 'duplicate', 'skipped'];
+export const FINISHED = ['done', 'stopped', 'error', 'duplicate', 'confirm', 'skipped'];
 
 /** Hur långt en fil i kön har kommit, 0–1. */
 export function itemProgress(it) {
@@ -57,7 +57,14 @@ export function useImportQueue({ onImported } = {}) {
     duplicateOf: it.result?.duplicate ?? null, options: { ...it.options, duplicates: 'import' },
   }));
   /** Hoppa över en fil som redan fanns. */
-  const skip = (id) => patch(id, { state: 'skipped' });
+  const skip = (id) => patch(id, { state: 'skipped', skipReason: 'duplicate' });
+  /** Användaren har tryckt OK: läs in och ta bort kundens äldsta prognos. */
+  const confirmReplace = (id) => patch(id, (it) => ({
+    state: 'queued', steps: {}, error: null, startedAt: null, finishedAt: null,
+    confirmed: it.result?.replacement ?? null, result: null, options: { ...it.options, replace: 'confirm' },
+  }));
+  /** Användaren avbröt: filen läses inte in och inget tas bort. */
+  const cancelReplace = (id) => patch(id, { state: 'skipped', skipReason: 'replace' });
 
   const remove = (id) => setItems((list) => list.filter((it) => it.id !== id || it.state === 'running'));
   const clearDone = () => setItems((list) => list.filter((it) => ['queued', 'running'].includes(it.state)));
@@ -75,24 +82,26 @@ export function useImportQueue({ onImported } = {}) {
       patch(next.id, { steps: Object.fromEntries(STEPS.map((s, k) => [s, k < i ? 'ok' : k === i ? 'running' : 'pending'])) });
     }, 280);
 
-    const { customer, format, mode, duplicates } = next.options;
+    const { customer, format, mode, duplicates, replace } = next.options;
     const call = next.kind === 'file'
-      ? api.importFile(next.file, { customer, format: format === 'auto' ? '' : format, mode, duplicates })
-      : api.importText({ content: next.content, name: next.name, format, customer, mode, duplicates });
+      ? api.importFile(next.file, { customer, format: format === 'auto' ? '' : format, mode, duplicates, replace })
+      : api.importText({ content: next.content, name: next.name, format, customer, mode, duplicates, replace });
 
     call
       .then((res) => {
         const result = res.results[0];
         // Redan inläst och inte sparad: användaren väljer att hoppa över eller läsa in igen
-        const duplicate = Boolean(result.duplicate && !result.saved && mode !== 'dryrun');
+        const duplicate = Boolean(result.duplicate && !result.saved && mode !== 'dryrun' && result.status !== 'stopped');
+        // Kundens äldsta prognos skulle tas bort: användaren bekräftar i en dialogruta
+        const confirm = Boolean(!duplicate && result.replacement && !result.saved && mode !== 'dryrun' && result.status !== 'stopped');
         patch(next.id, {
-          state: result.status === 'stopped' ? 'stopped' : duplicate ? 'duplicate' : 'done',
+          state: result.status === 'stopped' ? 'stopped' : duplicate ? 'duplicate' : confirm ? 'confirm' : 'done',
           steps: result.steps,
           label: (result.formatLabel || next.label).toUpperCase(),
           result,
           finishedAt: Date.now(),
         });
-        if (!duplicate) onImported?.(result);
+        if (!duplicate && !confirm) onImported?.(result);
       })
       .catch((err) => patch(next.id, { state: 'error', error: err.message, steps: { read: 'error' }, finishedAt: Date.now() }))
       .finally(() => {
@@ -106,5 +115,5 @@ export function useImportQueue({ onImported } = {}) {
   const updateResultForecast = (itemId, index, forecast) =>
     patch(itemId, (it) => ({ result: { ...it.result, forecasts: it.result.forecasts.map((f, k) => (k === index ? { ...f, ...forecast } : f)) } }));
 
-  return { items, options, setOptions, enqueueFiles, enqueueText, remove, clearDone, importAgain, skip, updateResultForecast };
+  return { items, options, setOptions, enqueueFiles, enqueueText, remove, clearDone, importAgain, skip, confirmReplace, cancelReplace, updateResultForecast };
 }

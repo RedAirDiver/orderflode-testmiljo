@@ -266,11 +266,12 @@ function InlineResult({ children }) {
   return <div ref={ref} className="queue-result" aria-label="Tolkat resultat">{children}</div>;
 }
 
-const STATE_LABEL = { queued: 'I kö', done: 'Klar', stopped: 'Stoppad', error: 'Fel', duplicate: 'Redan inläst', skipped: 'Överhoppad' };
+const STATE_LABEL = { queued: 'I kö', done: 'Klar', stopped: 'Stoppad', error: 'Fel', duplicate: 'Redan inläst', confirm: 'Väntar på OK', skipped: 'Överhoppad' };
+const removedText = (list) => (list?.length ? ` · ersatte ${list.map((x) => x.forecastDate ? fmtDate(x.forecastDate, { year: true }) : x.fileName).join(', ')}` : '');
 
 function QueueItem({ it, open, onToggle, onRemove, onSkip, onImportAgain, notify, children }) {
   const bad = ['stopped', 'error'].includes(it.state);
-  const warn = it.state === 'duplicate';
+  const warn = it.state === 'duplicate' || it.state === 'confirm';
   const pct = Math.round(itemProgress(it) * 100);
   const cur = currentStep(it);
   const dup = it.result?.duplicate;
@@ -278,11 +279,13 @@ function QueueItem({ it, open, onToggle, onRemove, onSkip, onImportAgain, notify
     : it.state === 'queued' ? (it.duplicateOf ? 'Läses in igen – väntar på ledig tolkare' : 'Väntar på ledig tolkare')
       : it.state === 'running' ? `${STEP_LABELS[STEPS[cur ?? 0]]} – ${STEP_LONG[STEPS[cur ?? 0]]}`
         : it.state === 'duplicate' ? `${duplicateText(dup)} Den har inte sparats igen.`
-          : it.state === 'skipped' ? `Hoppades över – filen lästes redan in ${fmtWhen(dup?.createdAt)}.`
+          : it.state === 'confirm' ? 'Kundens äldsta prognos tas bort om filen läses in. Bekräfta med OK i dialogrutan.'
+          : it.state === 'skipped' ? (it.skipReason === 'replace' ? 'Avbruten – filen lästes inte in och inget togs bort.' : `Hoppades över – filen lästes redan in ${fmtWhen(dup?.createdAt)}.`)
             : it.state === 'stopped' ? `${it.result?.message ?? ''}${dup ? ` ${duplicateText(dup)}` : ''}`
             : resultSummary(it.result)
               + (it.result && !it.result.saved && it.state === 'done' ? ' · torrkörning, ej sparad' : '')
               + (it.result?.saved && it.result.duplicate ? ` · inläst igen (fanns sedan ${fmtWhen(it.result.duplicate.createdAt)})` : '')
+              + removedText(it.result?.removed)
               + (!it.result?.saved && it.result?.duplicate ? ` · ${duplicateText(it.result.duplicate)}` : '');
   return (
     <div className={`queue-item ${open ? 'open' : ''} ${warn ? 'dup' : ''}`}>
@@ -309,7 +312,7 @@ function QueueItem({ it, open, onToggle, onRemove, onSkip, onImportAgain, notify
             {open ? 'Dölj resultat' : 'Visa resultat'}
           </button>
         )}
-        {warn && (
+        {it.state === 'duplicate' && (
           <>
             <button type="button" className="btn btn-sm" onClick={onSkip}>Hoppa över</button>
             <button type="button" className="btn btn-sm btn-primary" onClick={onImportAgain}>Läs in igen</button>
@@ -318,7 +321,7 @@ function QueueItem({ it, open, onToggle, onRemove, onSkip, onImportAgain, notify
         {bad && <button type="button" className="btn btn-sm btn-warn" onClick={() => notify('Filen sparas inte. Lägg in prognosen för hand eller välj en annan tolkningsmall.')}>Manuell hantering</button>}
         {it.state !== 'running' && <button type="button" className="btn btn-icon" aria-label={`Ta bort ${it.name} från kön`} onClick={onRemove}><IconX size={14} /></button>}
       </div>
-      {warn && dup?.forecastId && (
+      {it.state === 'duplicate' && dup?.forecastId && (
         <div className="q-dup-link"><a href={`#/prognoser/${dup.forecastId}`}>Öppna den inlästa prognosen ({dup.fileName}, {fmtWhen(dup.createdAt)})</a></div>
       )}
       {children}

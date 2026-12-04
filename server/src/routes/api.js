@@ -20,6 +20,25 @@ const fixName = (name) => {
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 // duplicates=import läser in filen även om den redan finns; annars stoppas dubbletter så att användaren får välja
 const duplicatesOf = (v) => (v === 'import' ? 'import' : 'ask');
+// replace=confirm: användaren har bekräftat att kundens äldsta prognos tas bort
+const replaceOf = (v) => (v === 'confirm' ? 'confirm' : 'ask');
+/** Så många prognoser sparas per kund: den nya och den förra. */
+export const KEEP_PER_CUSTOMER = 2;
+const newestFirst = (a, b) => (b.forecastDate ?? '').localeCompare(a.forecastDate ?? '') || (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
+const brief = (x) => ({ id: x.id ?? null, fileName: x.fileName, forecastDate: x.forecastDate, createdAt: x.createdAt ?? null, rows: x.totals?.rows ?? x.lines?.length ?? null, status: x.status });
+
+/**
+ * Bara kundens två senaste prognoser sparas. Ger vilka befintliga prognoser
+ * som tas bort när den nya läses in, och om den nya är äldre än de som finns.
+ */
+export function replacementPlan(forecast, history, keep = KEEP_PER_CUSTOMER) {
+  const NEW = Symbol('ny');
+  const all = [...history, { ...forecast, createdAt: '9999', [NEW]: true }].sort(newestFirst);
+  const kept = all.slice(0, keep);
+  const outdated = !kept.some((x) => x[NEW]);
+  const remove = outdated ? [] : all.slice(keep).filter((x) => !x[NEW]);
+  return { outdated, keep: kept.filter((x) => !x[NEW]).map(brief), remove: remove.map(brief) };
+}
 
 /**
  * Har samma prognos redan lästs in? I tur och ordning: samma fil (hash av
@@ -71,7 +90,8 @@ export function createApiRouter(db, { clientBuilt = () => false, version = () =>
    * POST /api/imports  (multipart, fält "files")
    * Fält: mode = review | dryrun, format = auto | pdf | excel | csv | xml | edifact | text,
    *       customer = valfri kund som sätts om filen saknar kund,
-   *       duplicates = ask | import (läs in även om filen redan finns).
+   *       duplicates = ask | import (läs in även om filen redan finns),
+   *       replace = ask | confirm (ta bort kundens äldsta prognos; bara två sparas per kund).
    * Varje fil tolkas som prognos. Ordrar tolkas inte i importen.
    */
   r.post('/imports', upload.array('files'), wrap(async (req, res) => {
@@ -79,13 +99,14 @@ export function createApiRouter(db, { clientBuilt = () => false, version = () =>
     const forceFormat = req.body.format && req.body.format !== 'auto' ? req.body.format : null;
     const customer = req.body.customer?.trim() || null;
     const duplicates = duplicatesOf(req.body.duplicates);
+    const replace = replaceOf(req.body.replace);
     if (!req.files?.length) return res.status(400).json({ error: 'Inga filer skickades.' });
 
     const results = [];
     for (const file of req.files) {
       const fileName = fixName(file.originalname);
       const result = await parseFile({ fileName, buffer: file.buffer, forceFormat });
-      results.push(await finish(result, { mode, customer, duplicates, fileHash: sha256(file.buffer) }));
+      results.push(await finish(result, { mode, customer, duplicates, replace, fileHash: sha256(file.buffer) }));
     }
     res.status(mode === 'dryrun' ? 200 : 201).json({ mode, results });
   }));
@@ -102,7 +123,7 @@ export function createApiRouter(db, { clientBuilt = () => false, version = () =>
     const customer = req.body.customer?.trim() || null;
     const result = await parseTextInput({ content, name: name?.trim() || 'Inklistrad text', forceFormat: format });
     const fileHash = sha256(String(content));
-    res.status(mode === 'dryrun' ? 200 : 201).json({ mode, results: [await finish(result, { mode, customer, duplicates: duplicatesOf(req.body.duplicates), fileHash })] });
+    res.status(mode === 'dryrun' ? 200 : 201).json({ mode, results: [await finish(result, { mode, customer, duplicates: duplicatesOf(req.body.duplicates), replace: replaceOf(req.body.replace), fileHash })] });
   }));
 
   /** Efter tolkning: kundval, dubblettkontroll, jämförelse och sparande. */
@@ -117,10 +138,11 @@ export function createApiRouter(db, { clientBuilt = () => false, version = () =>
   }
 
   /** Prognoser: kund, dubblett och jämförelse mot kundens förra prognos. */
-  async function finishForecasts(result, { mode, customer, duplicates = 'ask', fileHash = null }) {
+  async function finishForecasts(result, { mode, customer, duplicates = 'ask', replace = 'ask', fileHash = null }) {
     const [all, imports, links] = await Promise.all([db.listForecasts(), db.listImports({ limit: 1000 }), linkMap()]);
     let duplicate = null;
     result.fileHash = fileHash;
+    const plans = [];
     for (const f of result.forecasts) {
       f.customerKey = customerKey(f) ?? (customer ? customerKey({ customer }) : null);
       const history = all.filter((x) => x.customerKey && x.customerKey === f.customerKey);
@@ -150,16 +172,38 @@ export function createApiRouter(db, { clientBuilt = () => false, version = () =>
       }
       f.status = statusFor(f.warnings);
       f.totals = { ...f.totals, fileHash };
+      if (f.customerKey) {
+        const plan = replacementPlan(f, history);
+        if (plan.outdated || plan.remove.length) plans.push({ customer: f.customer, customerKey: f.customerKey, forecast: brief({ ...f, id: null }), ...plan });
+      }
     }
     duplicate ??= findImportDuplicate(fileHash, imports);
+    const replacement = plans.length ? plans : null;
     // Redan inläst: spara inte förrän användaren valt att läsa in filen igen.
     // En stoppad fil loggas inte heller en gång till.
     if (duplicate && mode !== 'dryrun' && duplicates !== 'import') {
-      return { ...result, duplicate, importId: null, saved: false, rawPreview: undefined };
+      return { ...result, duplicate, replacement, importId: null, saved: false, rawPreview: undefined };
+    }
+    // Äldre än kundens två aktuella prognoser: sparas inte
+    const outdated = plans.filter((p) => p.outdated);
+    if (outdated.length && mode !== 'dryrun') {
+      const k = outdated[0].keep;
+      return {
+        ...result, duplicate, replacement, importId: null, saved: false, rawPreview: undefined, status: 'stopped', failedStep: 'validate',
+        message: `Prognosen är äldre än kundens två aktuella prognoser (${k.map((x) => x.forecastDate ?? x.fileName).join(' och ')}) och lästes inte in.`,
+      };
+    }
+    // Kundens äldsta prognos tas bort: vänta tills användaren bekräftat
+    if (replacement && mode !== 'dryrun' && replace !== 'confirm') {
+      return { ...result, duplicate, replacement, importId: null, saved: false, rawPreview: undefined };
     }
     const saved = mode === 'dryrun' ? null : await db.saveImport(result, { saveOrders: true });
     result.forecasts.forEach((f, i) => { f.id = saved?.forecastIds[i] ?? null; });
-    return { ...result, duplicate, importId: saved?.import.id ?? null, saved: Boolean(saved), rawPreview: undefined };
+    const removed = [];
+    if (saved && replacement) {
+      for (const p of replacement) for (const x of p.remove) if (x.id && await db.deleteForecast(x.id)) removed.push(x);
+    }
+    return { ...result, duplicate, replacement, removed, importId: saved?.import.id ?? null, saved: Boolean(saved), rawPreview: undefined };
   }
 
   // ---- prognoser
