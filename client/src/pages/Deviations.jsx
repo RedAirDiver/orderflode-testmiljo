@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api, DEV_TYPES, SEVERITY, fmtDate, fmtNum, fmtPct, fmtPeriod, go } from '../lib.js';
+import { api, changeLevel, DEV_TYPES, LEVEL_BY_LABEL, SEVERITY, fmtDate, fmtNum, fmtPct, fmtPeriod, go } from '../lib.js';
 import { ConfirmButton, Kpi, SeverityBadge } from '../components/Shared.jsx';
 
 const MAX_ROWS = 12;
@@ -55,7 +55,7 @@ export default function Deviations({ deviations, summary, loadError, query, noti
         <div className="grid grid-kpi">
           <Kpi label="Öppna" value={base.length} tone={base.length ? 'danger' : undefined} sub={`i ${forecastCount} ${forecastCount === 1 ? 'prognos' : 'prognoser'}`} />
           <Kpi label="Hög prioritet" value={base.filter((d) => d.severity === 'high').length} sub={`${base.filter((d) => d.severity === 'medium').length} medel · ${base.filter((d) => d.severity === 'low').length} låg`} />
-          <Kpi label="Tolerans för volymändring" value={rules ? `±${rules.monthChangePct} %` : '–'} sub={rules ? `per artikel och månad mot förra prognosen, minst ${rules.minAbsChange} st` : ''} />
+          <Kpi label="Tolerans för volymändring" value={rules ? `±${rules.lowPct ?? rules.monthChangePct} %` : '–'} sub={rules ? (rules.highPct ? `Låg från ${rules.lowPct} %, Medel ${rules.mediumPct} %, Hög ${rules.highPct} % · minst ${rules.minAbsChange} st` : `per artikel och månad mot förra prognosen, minst ${rules.minAbsChange} st`) : ''} />
         </div>
 
         {onlyForecast && (
@@ -190,18 +190,24 @@ function compareFor(d, f, rules) {
 
   if (/artikel\/månader ändrade/.test(m) && c) {
     const from = (base ?? '').slice(0, 7);
+    const level = LEVEL_BY_LABEL[m.match(/nivå (\S+)$/)?.[1]];
     const near = /närmaste/.test(m);
-    const rows = (c.changes ?? []).filter((x) => (near ? x.month <= addMonth(from, 1) : x.month > addMonth(from, 1)));
+    // Nya avvikelser har nivå per ändring; äldre delades upp i närmaste två månader och längre fram
+    const rows = (c.changes ?? []).filter((x) => (level ? x.level === level : near ? x.month <= addMonth(from, 1) : x.month > addMonth(from, 1)));
     return {
       label: prevLabel,
       rows: rows.map((x) => ({ label: `${x.sku} · ${fmtPeriod(x.month)}`, file: `${qty(x.now)} (${x.pct === null ? 'ny' : fmtPct(x.pct, 0)})`, other: qty(x.was), off: true })),
     };
   }
-  if (/rader ändrade inom|rader ändrade mer än/.test(m)) {
+  if (/rader ändrade inom|rader ändrade mer än|rader ändrade mot föregående prognos i filen/.test(m)) {
     const within = /inom/.test(m);
+    const level = LEVEL_BY_LABEL[m.match(/nivå (\S+)$/)?.[1]];
     const days = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);
     const rows = f.lines.filter((l) => l.prevQuantity !== null && l.prevQuantity !== undefined && l.quantity !== null && l.prevQuantity !== l.quantity)
-      .filter((l) => (within
+      .filter((l) => (level && rules?.highPct
+        ? l.prevQuantity > 0 && Math.abs(l.quantity - l.prevQuantity) >= rules.minAbsChange
+          && changeLevel(Math.round(((l.quantity - l.prevQuantity) / l.prevQuantity) * 100), Boolean(l.date && base && days(base, l.date) < rules.frozenDays), rules) === level
+        : within
         ? l.date && base && days(base, l.date) < (rules?.frozenDays ?? 56)
         : l.prevQuantity > 0 && (Math.abs(l.quantity - l.prevQuantity) / l.prevQuantity) * 100 >= (rules?.bigChangePct ?? 50) && Math.abs(l.quantity - l.prevQuantity) >= (rules?.minAbsChange ?? 10)));
     return { label: 'Föregående antal i filen', rows: rows.map((l) => ({ label: lineLabel(l), file: qty(l.quantity, l.unit), other: qty(l.prevQuantity, l.unit), off: true })) };

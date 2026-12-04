@@ -16,13 +16,65 @@ import * as XLSX from 'xlsx';
 import { normKey, parseNumber, parseDate } from './normalize.js';
 
 /** Gränser för avvikelser. Justera här. */
-export const FORECAST_RULES = {
+/** Gränser för avvikelser. Låg, Medel och Hög ställs in under Inställningar. */
+export const DEFAULT_RULES = {
+  lowPct: 15,            // tolerans: ändringar mindre än så räknas inte som avvikelse
+  mediumPct: 30,         // från denna ändring är avvikelsen Medel
+  highPct: 50,           // från denna ändring är avvikelsen Hög
+  minAbsChange: 10,      // ignorera små absoluta ändringar (styck)
+  nearBump: true,        // ändringar nära i tiden höjs ett steg
+  frozenDays: 56,        // "nära i tiden" för rader: inom 8 veckor från prognosdatum
   shortNoticeDays: 14,   // behov närmare än så från prognosdatum = kort varsel
-  frozenDays: 56,        // ändringar inom 8 veckor räknas som viktiga
-  bigChangePct: 50,      // ändring per rad (mot föregående i filen)
-  monthChangePct: 30,    // ändring per artikel och månad (mot förra prognosen)
-  minAbsChange: 10,      // ignorera små absoluta ändringar
 };
+export const FORECAST_RULES = { ...DEFAULT_RULES };
+const withAliases = (r) => Object.assign(r, { monthChangePct: r.lowPct, bigChangePct: r.lowPct });
+withAliases(FORECAST_RULES);
+
+/** Kontrollerar gränserna. Ger { rules } eller { error }. */
+export function validateRules(input = {}) {
+  const r = { ...DEFAULT_RULES };
+  const int = (k, min, max) => {
+    if (input[k] === undefined || input[k] === null || input[k] === '') return null;
+    const n = Number(input[k]);
+    if (!Number.isInteger(n) || n < min || n > max) return `${k} måste vara ett heltal mellan ${min} och ${max}`;
+    r[k] = n;
+    return null;
+  };
+  const err = int('lowPct', 1, 1000) || int('mediumPct', 1, 1000) || int('highPct', 1, 1000)
+    || int('minAbsChange', 0, 1000000) || int('frozenDays', 0, 365) || int('shortNoticeDays', 0, 365);
+  if (err) return { error: err };
+  if (input.nearBump !== undefined) r.nearBump = Boolean(input.nearBump);
+  if (!(r.lowPct < r.mediumPct && r.mediumPct < r.highPct)) return { error: 'Gränserna måste öka: Låg < Medel < Hög.' };
+  return { rules: r };
+}
+
+/** Sätter gränserna som används vid tolkning och jämförelse. */
+export function setForecastRules(input) {
+  const { rules } = validateRules(input ?? {});
+  Object.assign(FORECAST_RULES, rules ?? DEFAULT_RULES);
+  withAliases(FORECAST_RULES);
+  return FORECAST_RULES;
+}
+
+export const LEVELS = ['low', 'medium', 'high'];
+export const LEVEL_LABEL = { low: 'Låg', medium: 'Medel', high: 'Hög' };
+/**
+ * Nivå för en ändring i procent, eller null om den är inom toleransen.
+ * Ändringar nära i tiden höjs ett steg om nearBump är på. Helt ny volym
+ * (inget att räkna procent på) blir Medel.
+ */
+export function changeLevel(pct, near = false, R = FORECAST_RULES) {
+  let i;
+  if (pct === null || pct === undefined) i = 1;
+  else {
+    const a = Math.abs(pct);
+    i = a >= R.highPct ? 2 : a >= R.mediumPct ? 1 : a >= R.lowPct ? 0 : -1;
+  }
+  if (i < 0) return null;
+  if (near && R.nearBump) i = Math.min(2, i + 1);
+  return LEVELS[i];
+}
+
 
 // ---------------------------------------------------------------- hjälp ---
 const clean = (v) => {
@@ -529,14 +581,21 @@ export function finalizeForecast(raw, { today = new Date().toISOString().slice(0
   // Ändringar som filen själv redovisar (föregående antal)
   const changed = lines.filter((l) => l.change !== undefined);
   if (changed.length) {
-    const inFrozen = changed.filter((l) => l.date && daysBetween(base, l.date) < R.frozenDays && Math.abs(l.change) > 0);
-    const big = changed.filter((l) => l.prevQuantity > 0 && Math.abs(l.change) / l.prevQuantity * 100 >= R.bigChangePct && Math.abs(l.change) >= R.minAbsChange);
+    // Nivå per rad efter gränserna i Inställningar; nära i tiden höjs ett steg
+    const byLevel = { low: 0, medium: 0, high: 0 };
+    for (const l of changed) {
+      if (!(l.prevQuantity > 0) || Math.abs(l.change) < R.minAbsChange) continue;
+      const near = Boolean(l.date && daysBetween(base, l.date) < R.frozenDays);
+      const level = changeLevel(Math.round(l.change / l.prevQuantity * 100), near);
+      if (level) byLevel[level]++;
+    }
     const added = count(hasFlag('Ny rad'));
     const removed = count(hasFlag('Borttagen'));
     const up = changed.filter((l) => l.prevQuantity > 0 && l.change > 0 && l.quantity > 0).length;
     const down = changed.filter((l) => l.prevQuantity > 0 && l.change < 0 && l.quantity > 0).length;
-    if (inFrozen.length) warnings.push(warn('high', `${inFrozen.length} rader ändrade inom ${Math.round(R.frozenDays / 7)} veckor jämfört med föregående prognos`));
-    if (big.length) warnings.push(warn('medium', `${big.length} rader ändrade mer än ${R.bigChangePct} % mot föregående prognos`));
+    for (const level of ['high', 'medium', 'low']) {
+      if (byLevel[level]) warnings.push(warn(level, `${byLevel[level]} rader ändrade mot föregående prognos i filen – nivå ${LEVEL_LABEL[level]}`));
+    }
     warnings.push(warn('low', `Mot föregående prognos i filen: ${added} nya, ${up} ökade, ${down} minskade, ${removed} borttagna rader`));
   }
 
@@ -617,11 +676,12 @@ export function compareWithPrevious(current, previous) {
     const diff = round3(now - was);
     if (!diff || Math.abs(diff) < R.minAbsChange) continue;
     const pct = was ? Math.round((diff / was) * 100) : null;
-    if (pct === null || Math.abs(pct) >= R.monthChangePct) changes.push({ sku, month: m, was, now, diff, pct });
+    // De närmaste två månaderna räknas som nära i tiden
+    const level = changeLevel(pct, Boolean(from && m <= addMonths(from, 1)));
+    if (level) changes.push({ sku, month: m, was, now, diff, pct, level });
   }
   changes.sort((x, y) => x.month.localeCompare(y.month) || Math.abs(y.diff) - Math.abs(x.diff));
 
-  const near = from ? changes.filter((c) => c.month <= addMonths(from, 1)) : [];
   for (const l of current.lines) {
     if (newSkus.includes(l.sku) && !l.flags.includes('Ny artikel')) l.flags.push('Ny artikel');
     const c = changes.find((x) => x.sku === l.sku && x.month === month(l.date));
@@ -631,8 +691,10 @@ export function compareWithPrevious(current, previous) {
   const totalWas = round3(previous.lines.reduce((n, l) => n + (inWindow(month(l.date)) ? l.quantity ?? 0 : 0), 0));
   const totalNow = round3(current.lines.reduce((n, l) => n + (inWindow(month(l.date)) && (!prevTo || month(l.date) <= prevTo) ? l.quantity ?? 0 : 0), 0));
   const warnings = [];
-  if (near.length) warnings.push(warn('high', `${near.length} artikel/månader ändrade ≥ ${R.monthChangePct} % de närmaste två månaderna mot förra prognosen`));
-  if (changes.length - near.length > 0) warnings.push(warn('medium', `${changes.length - near.length} artikel/månader ändrade ≥ ${R.monthChangePct} % längre fram mot förra prognosen`));
+  for (const level of ['high', 'medium', 'low']) {
+    const n = changes.filter((c) => c.level === level).length;
+    if (n) warnings.push(warn(level, `${n} artikel/månader ändrade mot förra prognosen – nivå ${LEVEL_LABEL[level]}`));
+  }
   if (goneSkus.length) warnings.push(warn('medium', `${goneSkus.length} artiklar finns inte längre med: ${goneSkus.slice(0, 5).join(', ')}${goneSkus.length > 5 ? ' …' : ''}`));
   if (newSkus.length) warnings.push(warn('low', `${newSkus.length} nya artiklar: ${newSkus.slice(0, 5).join(', ')}${newSkus.length > 5 ? ' …' : ''}`));
   const pctTotal = totalWas ? Math.round(((totalNow - totalWas) / totalWas) * 100) : null;

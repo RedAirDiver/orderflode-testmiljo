@@ -34,6 +34,8 @@ export const api = {
   forecastSummary: (group = 'month') => request(`/forecasts/summary?group=${group}`),
   updateForecast: (id, patch) => request(`/forecasts/${id}`, { method: 'PATCH', json: patch }),
   deleteForecast: (id) => request(`/forecasts/${id}`, { method: 'DELETE' }),
+  rules: () => request('/settings/rules'),
+  saveRules: (rules) => request('/settings/rules', { method: 'PUT', json: rules }),
   customerLinks: () => request('/customer-links'),
   saveCustomerLink: (key, customer) => request('/customer-links', { method: 'PUT', json: { key, customer } }),
   deleteCustomerLink: (key) => request(`/customer-links/${encodeURIComponent(key)}`, { method: 'DELETE' }),
@@ -241,3 +243,17 @@ export function fmtBuild(v) {
   const build = Number.isFinite(v.build) ? `Build ${v.build}` : 'Build utan nummer';
   return when ? `${build} · ${when}` : build;
 }
+
+/** Nivå för en ändring i procent enligt gränserna (samma regel som servern). */
+export function changeLevel(pct, near, R) {
+  let i;
+  if (pct === null || pct === undefined) i = 1;
+  else {
+    const a = Math.abs(pct);
+    i = a >= R.highPct ? 2 : a >= R.mediumPct ? 1 : a >= R.lowPct ? 0 : -1;
+  }
+  if (i < 0) return null;
+  if (near && R.nearBump) i = Math.min(2, i + 1);
+  return ['low', 'medium', 'high'][i];
+}
+export const LEVEL_BY_LABEL = { Låg: 'low', Medel: 'medium', Hög: 'high' };

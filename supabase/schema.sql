@@ -135,3 +135,16 @@ create table if not exists public.oi_customer_links (
 
 alter table public.oi_customer_links enable row level security;
 grant select, insert, update, delete on public.oi_customer_links to service_role;
+
+-- ---------------------------------------------------------------------------
+-- Inställningar, t.ex. gränserna för avvikelser (nyckel "rules").
+-- Töms inte av "Töm testdata".
+-- ---------------------------------------------------------------------------
+create table if not exists public.oi_settings (
+  key         text primary key,
+  value       jsonb not null,
+  updated_at  timestamptz not null default now()
+);
+
+alter table public.oi_settings enable row level security;
+grant select, insert, update, delete on public.oi_settings to service_role;

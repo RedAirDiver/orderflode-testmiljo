@@ -18,6 +18,7 @@ const T = {
   forecasts: 'oi_forecasts',
   fcLines: 'oi_forecast_lines',
   links: 'oi_customer_links',
+  settings: 'oi_settings',
 };
 
 const forecastToRow = (f, importId) => ({
@@ -282,6 +283,32 @@ export function createSupabaseDb({ url, key }) {
     async deleteCustomerLink(key) {
       const data = check(await sb.from(T.links).delete().eq('customer_key', key).select('customer_key'));
       return data.length > 0;
+    },
+
+    // ---- inställningar
+    async getSetting(key) {
+      const { data, error } = await sb.from(T.settings).select('value').eq('key', key).maybeSingle();
+      if (error) {
+        if (error.code === '42P01' || error.code === 'PGRST205' || /oi_settings/.test(error.message)) {
+          const e = new Error('Tabellen för inställningar saknas. Kör supabase/schema.sql i Supabase (SQL Editor).');
+          e.missingTable = true;
+          throw e;
+        }
+        throw new Error(`Supabase: ${error.message}`);
+      }
+      return data?.value ?? null;
+    },
+
+    async saveSetting(key, value) {
+      const { error } = await sb.from(T.settings).upsert({ key, value, updated_at: new Date().toISOString() });
+      if (error) {
+        if (error.code === '42P01' || error.code === 'PGRST205' || /oi_settings/.test(error.message)) {
+          const e = new Error('Tabellen för inställningar saknas. Kör supabase/schema.sql i Supabase (SQL Editor) och spara igen.');
+          e.missingTable = true;
+          throw e;
+        }
+        throw new Error(`Supabase: ${error.message}`);
+      }
     },
 
     async listImports({ limit = 50 } = {}) {

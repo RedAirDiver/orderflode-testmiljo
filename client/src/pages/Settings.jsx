@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { APP_VERSION, api, fmtBuild, fmtSize, fmtTime } from '../lib.js';
 import { ConfirmButton } from '../components/Shared.jsx';
 import CustomerLinks from '../components/CustomerLinks.jsx';
+import DeviationRules from '../components/DeviationRules.jsx';
 
 const fmtVersion = (v) => (v ? `${fmtBuild(v)}${v.sha ? ` · ${v.sha}` : ''}` : '–');
 
@@ -33,7 +34,7 @@ export default function Settings({ health, notify, refresh, version, queue }) {
       <div className="page-head">
         <div>
           <h1>Inställningar</h1>
-          <p>Kundkopplingar, anslutning och importlogg för testmiljön.</p>
+          <p>Kundkopplingar, avvikelsegränser, anslutning och importlogg för testmiljön.</p>
         </div>
       </div>
       <div className="stack">
@@ -64,6 +65,8 @@ export default function Settings({ health, notify, refresh, version, queue }) {
         </div>
 
         <CustomerLinks notify={notify} refresh={refresh} version={version} />
+
+        <DeviationRules notify={notify} refresh={refresh} />
 
         <div className="card">
           <div className="card-head"><h2>Format som stöds</h2></div>

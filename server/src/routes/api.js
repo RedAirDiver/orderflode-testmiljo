@@ -4,7 +4,7 @@ import multer from 'multer';
 import { parseFile, parseTextInput, FORMATS } from '../parsers/index.js';
 import { STATUSES } from '../parsers/normalize.js';
 import { buildStats } from '../stats.js';
-import { customerKey, forecastFingerprint, compareWithPrevious, statusFor } from '../parsers/forecast.js';
+import { customerKey, forecastFingerprint, compareWithPrevious, statusFor, DEFAULT_RULES, FORECAST_RULES, setForecastRules, validateRules } from '../parsers/forecast.js';
 import { buildForecastSummary } from '../forecastSummary.js';
 
 
@@ -101,6 +101,7 @@ export function createApiRouter(db, { clientBuilt = () => false, version = () =>
     const duplicates = duplicatesOf(req.body.duplicates);
     const replace = replaceOf(req.body.replace);
     if (!req.files?.length) return res.status(400).json({ error: 'Inga filer skickades.' });
+    await loadRules();
 
     const results = [];
     for (const file of req.files) {
@@ -121,6 +122,7 @@ export function createApiRouter(db, { clientBuilt = () => false, version = () =>
     if (!content || !String(content).trim()) return res.status(400).json({ error: 'Ingen text att tolka.' });
     const mode = req.body.mode === 'dryrun' ? 'dryrun' : 'review';
     const customer = req.body.customer?.trim() || null;
+    await loadRules();
     const result = await parseTextInput({ content, name: name?.trim() || 'Inklistrad text', forceFormat: format });
     const fileHash = sha256(String(content));
     res.status(mode === 'dryrun' ? 200 : 201).json({ mode, results: [await finish(result, { mode, customer, duplicates: duplicatesOf(req.body.duplicates), replace: replaceOf(req.body.replace), fileHash })] });
@@ -128,6 +130,30 @@ export function createApiRouter(db, { clientBuilt = () => false, version = () =>
 
   /** Efter tolkning: kundval, dubblettkontroll, jämförelse och sparande. */
   const finish = (result, opts) => finishForecasts(result, opts);
+
+  /** Läser avvikelsegränserna från Inställningar (standard om inget sparats). */
+  async function loadRules() {
+    try { return { rules: setForecastRules(await db.getSetting('rules')), ready: true }; } catch (e) {
+      if (!e.missingTable) throw e;
+      return { rules: setForecastRules(null), ready: false, message: e.message };
+    }
+  }
+
+  // ---- avvikelsegränser
+  r.get('/settings/rules', wrap(async (_req, res) => {
+    const { rules, ready, message } = await loadRules();
+    res.json({ rules: { ...rules }, defaults: DEFAULT_RULES, ready, message: message ?? null });
+  }));
+
+  r.put('/settings/rules', express.json(), wrap(async (req, res) => {
+    const { rules, error } = validateRules(req.body ?? {});
+    if (error) return res.status(400).json({ error });
+    try { await db.saveSetting('rules', rules); } catch (e) {
+      if (e.missingTable) return res.status(409).json({ error: e.message });
+      throw e;
+    }
+    res.json({ rules: { ...setForecastRules(rules) }, defaults: DEFAULT_RULES, ready: true, message: null });
+  }));
 
   /** Kundkopplingar som karta nyckel → kund. Tom om tabellen saknas. */
   async function linkMap() {
@@ -212,6 +238,7 @@ export function createApiRouter(db, { clientBuilt = () => false, version = () =>
   }));
 
   r.get('/forecasts/summary', wrap(async (req, res) => {
+    await loadRules();
     const heads = await db.listForecasts();
     res.json(await buildForecastSummary(heads, (ids) => db.forecastLines(ids), { group: req.query.group === 'week' ? 'week' : 'month' }));
   }));

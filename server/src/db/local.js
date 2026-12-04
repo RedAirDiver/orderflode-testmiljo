@@ -21,6 +21,7 @@ async function load() {
   cache.forecasts ??= [];
   cache.forecastLines ??= [];
   cache.customerLinks ??= [];
+  cache.settings ??= {};
   return cache;
 }
 
@@ -208,10 +209,20 @@ export const localDb = {
     return db.customerLinks.length < before;
   },
 
+  // ---- inställningar
+  async getSetting(key) {
+    return (await load()).settings[key] ?? null;
+  },
+
+  async saveSetting(key, value) {
+    (await load()).settings[key] = value;
+    await persist();
+  },
+
   async reset() {
-    // Kundkopplingar är inställningar, inte testdata – de behålls
-    const customerLinks = (await load()).customerLinks;
-    cache = { imports: [], orders: [], lines: [], forecasts: [], forecastLines: [], customerLinks };
+    // Kundkopplingar och inställningar är inte testdata – de behålls
+    const { customerLinks, settings } = await load();
+    cache = { imports: [], orders: [], lines: [], forecasts: [], forecastLines: [], customerLinks, settings };
     await persist();
   },
 };

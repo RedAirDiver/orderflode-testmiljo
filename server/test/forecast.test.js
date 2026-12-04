@@ -121,7 +121,8 @@ test('Sammanställning: senaste prognos per kund, per månad', async () => {
   assert.equal(s.customers.find((c) => c.name !== 'Ekdahls Maskin AB').previous, null);
   const sumPrev = Object.values(s.periodTotals).reduce((n, t) => n + t.prev, 0);
   assert.ok(sumPrev > 0);
-  assert.equal(s.rules.monthChangePct, 30);
+  assert.equal(s.rules.monthChangePct, s.rules.lowPct);
+  assert.equal(s.rules.highPct, 50);
 });
 
 // Riktiga kundfiler ligger bara lokalt (kundfiler/ är git-ignorerad) – hoppas över i CI.
