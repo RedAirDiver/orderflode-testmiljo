@@ -89,7 +89,7 @@ const rowToFcLine = (r) => ({
   ref: r.ref,
   flags: r.flags ?? [],
 });
-const FC_PATCH = { status: 'status', customer: 'customer', warnings: 'warnings' };
+const FC_PATCH = { status: 'status', customer: 'customer', warnings: 'warnings', totals: 'totals', previousId: 'previous_id' };
 
 // --- mappning mellan databasens snake_case och API:ets camelCase ---------
 const importToRow = (r) => ({
@@ -254,6 +254,10 @@ export function createSupabaseDb({ url, key }) {
       for (const [k, v] of Object.entries(patch)) if (FC_PATCH[k]) row[FC_PATCH[k]] = v;
       if (Object.keys(row).length) check(await sb.from(T.forecasts).update(row).eq('id', id));
       return this.getForecast(id);
+    },
+
+    async updateForecastLineFlags(forecastId, changes) {
+      for (const c of changes) check(await sb.from(T.fcLines).update({ flags: c.flags }).eq('id', c.id).eq('forecast_id', forecastId));
     },
 
     async deleteForecast(id) {

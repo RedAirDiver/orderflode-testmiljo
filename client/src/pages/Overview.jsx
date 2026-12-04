@@ -193,7 +193,8 @@ export function resultSummary(result) {
     const rows = result.forecasts.reduce((n, f) => n + f.lines.length, 0);
     const arts = result.forecasts.reduce((n, f) => n + f.totals.articles, 0);
     const dev = result.forecasts.reduce((n, f) => n + f.warnings.filter((w) => w.severity !== 'low').length, 0);
-    return `${arts} artiklar, ${rows} prognosrader · ${dev ? `${dev} avvikelser` : 'inga avvikelser'}`;
+    const again = (result.recompared ?? []).map((x) => `${x.fileName} (${fmtDate(x.forecastDate, { year: true })})`);
+    return `${arts} artiklar, ${rows} prognosrader · ${dev ? `${dev} avvikelser` : 'inga avvikelser'}${again.length ? ` · den nyare prognosen ${again.join(', ')} jämförs nu mot den här` : ''}`;
   }
   return result.message ?? 'Inga prognosrader hittades.';
 }

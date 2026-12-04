@@ -178,6 +178,13 @@ export const localDb = {
     return this.getForecast(id);
   },
 
+  async updateForecastLineFlags(forecastId, changes) {
+    const db = await load();
+    const flags = new Map(changes.map((c) => [c.id, c.flags]));
+    for (const l of db.forecastLines) if (l.forecastId === forecastId && flags.has(l.id)) l.flags = flags.get(l.id);
+    await persist();
+  },
+
   async deleteForecast(id) {
     const db = await load();
     const before = db.forecasts.length;

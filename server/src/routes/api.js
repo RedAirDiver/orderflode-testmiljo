@@ -31,6 +31,17 @@ const brief = (x) => ({ id: x.id ?? null, fileName: x.fileName, forecastDate: x.
  * Bara kundens två senaste prognoser sparas. Ger vilka befintliga prognoser
  * som tas bort när den nya läses in, och om den nya är äldre än de som finns.
  */
+/** Förra prognosen: kundens senaste med tidigare (eller samma) prognosdatum och annat innehåll. */
+export function previousOf(f, history) {
+  return history
+    .filter((x) => x.id !== f.id && x.customerKey === f.customerKey && x.fingerprint !== f.fingerprint && (!f.forecastDate || !x.forecastDate || x.forecastDate <= f.forecastDate))
+    .sort((a, b) => (b.forecastDate ?? '').localeCompare(a.forecastDate ?? '') || (b.createdAt ?? '').localeCompare(a.createdAt ?? ''))[0] ?? null;
+}
+
+// Varningar och radflaggor som jämförelsen mot förra prognosen ger
+const COMPARISON_WARNING = /^\d+ artikel\/månader ändrade mot förra prognosen|^\d+ artiklar finns inte längre med|^\d+ nya artiklar:|^Mot prognos /;
+const COMPARISON_FLAG = /^Månad |^Ny artikel$/;
+
 export function replacementPlan(forecast, history, keep = KEEP_PER_CUSTOMER) {
   const NEW = Symbol('ny');
   const all = [...history, { ...forecast, createdAt: '9999', [NEW]: true }].sort(newestFirst);
@@ -186,9 +197,7 @@ export function createApiRouter(db, { clientBuilt = () => false, version = () =>
       if (same) f.warnings.push({ severity: 'low', message: `Samma prognos finns redan inläst (${same.fileName}, ${same.source})` });
 
       // Förra prognosen: senaste med tidigare prognosdatum och annat innehåll
-      const previous = history
-        .filter((x) => x.fingerprint !== f.fingerprint && (!f.forecastDate || !x.forecastDate || x.forecastDate <= f.forecastDate))
-        .sort((a, b) => (b.forecastDate ?? '').localeCompare(a.forecastDate ?? '') || b.createdAt.localeCompare(a.createdAt))[0];
+      const previous = previousOf(f, history);
       if (previous) {
         const prev = { ...previous, lines: await db.forecastLines([previous.id]) };
         const cmp = compareWithPrevious(f, prev);
@@ -229,7 +238,48 @@ export function createApiRouter(db, { clientBuilt = () => false, version = () =>
     if (saved && replacement) {
       for (const p of replacement) for (const x of p.remove) if (x.id && await db.deleteForecast(x.id)) removed.push(x);
     }
-    return { ...result, duplicate, replacement, removed, importId: saved?.import.id ?? null, saved: Boolean(saved), rawPreview: undefined };
+    // Filerna kan läsas in i valfri ordning: en nyare prognos för samma kund
+    // jämförs om mot den här om den här nu är dess förra version.
+    const recompared = saved ? await recompareNewer(result.forecasts) : [];
+    return { ...result, duplicate, replacement, removed, recompared, importId: saved?.import.id ?? null, saved: Boolean(saved), rawPreview: undefined };
+  }
+
+  /** Jämför kundens nyare prognoser om när en äldre prognos lästs in efter dem. */
+  async function recompareNewer(forecasts) {
+    const done = [];
+    const keys = new Set(forecasts.filter((f) => f.customerKey && f.forecastDate).map((f) => f.customerKey));
+    for (const key of keys) {
+      const own = await db.listForecasts({ customerKey: key });
+      const added = forecasts.filter((f) => f.customerKey === key);
+      const oldestAdded = added.map((f) => f.forecastDate).sort()[0];
+      for (const target of own.filter((x) => x.forecastDate && x.forecastDate > oldestAdded && !added.some((f) => f.id === x.id))) {
+        const previous = previousOf(target, own);
+        if (!previous || previous.id === target.previousId) continue;
+        await refreshComparison(target, previous);
+        done.push({ id: target.id, fileName: target.fileName, forecastDate: target.forecastDate, previousDate: previous.forecastDate });
+      }
+    }
+    return done;
+  }
+
+  /** Räknar om jämförelsen för en sparad prognos mot en annan förra version. */
+  async function refreshComparison(target, previous) {
+    const lines = (await db.forecastLines([target.id])).map((l) => ({ ...l, flags: (l.flags ?? []).filter((x) => !COMPARISON_FLAG.test(x)) }));
+    const before = new Map((await db.forecastLines([target.id])).map((l) => [l.id, JSON.stringify(l.flags ?? [])]));
+    const cur = { ...target, lines };
+    const prev = { ...previous, lines: await db.forecastLines([previous.id]) };
+    const cmp = compareWithPrevious(cur, prev);
+    const warnings = [...(target.warnings ?? []).filter((w) => !COMPARISON_WARNING.test(w.message)), ...cmp.warnings];
+    const { comparison, ...totals } = target.totals ?? {};
+    await db.updateForecast(target.id, {
+      warnings,
+      previousId: previous.id,
+      totals: { ...totals, comparison: { previousId: previous.id, previousDate: previous.forecastDate, previousFile: previous.fileName, changes: cmp.changes.slice(0, 200), newSkus: cmp.newSkus, goneSkus: cmp.goneSkus } },
+      // En godkänd prognos förblir godkänd
+      ...(target.status === 'approved' ? {} : { status: statusFor(warnings) }),
+    });
+    const changed = lines.filter((l) => before.get(l.id) !== JSON.stringify(l.flags)).map((l) => ({ id: l.id, flags: l.flags }));
+    if (changed.length) await db.updateForecastLineFlags(target.id, changed);
   }
 
   // ---- prognoser
