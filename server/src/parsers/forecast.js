@@ -653,15 +653,24 @@ export function compareWithPrevious(current, previous) {
     }
     return m;
   };
-  const prevStart = previous.forecastDate ?? previous.lines.map((l) => l.date).filter(Boolean).sort()[0];
-  const curStart = current.forecastDate ?? current.lines.map((l) => l.date).filter(Boolean).sort()[0];
-  // Jämför bara månader som båda prognoserna täcker
-  const from = month([prevStart, curStart].filter(Boolean).sort().at(-1));
-  const prevTo = month(previous.lines.map((l) => l.date).filter(Boolean).sort().at(-1));
-  const inWindow = (m) => (!from || m >= from) && (!prevTo || m <= prevTo);
+  // Jämför bara den tid som båda prognoserna täcker: från det senaste av
+  // prognosdatumen och första leveransdatumen, till och med månaden för det
+  // tidigaste sista leveransdatumet. Redan levererade rader som inte lästs in
+  // i den nya prognosen, och månader bortom den kortare horisonten, räknas då
+  // inte som att antalet gått till noll.
+  const datesOf = (lines) => lines.map((l) => l.date).filter(Boolean).sort();
+  const prevDates = datesOf(previous.lines);
+  const curDates = datesOf(current.lines);
+  const fromDate = [previous.forecastDate, current.forecastDate, prevDates[0], curDates[0]].filter(Boolean).sort().at(-1);
+  const toDate = [prevDates.at(-1), curDates.at(-1)].filter(Boolean).sort()[0];
+  const to = month(toDate);
+  // Nära i tiden räknas från prognosdatumet, som tidigare
+  const near = month([previous.forecastDate, current.forecastDate].filter(Boolean).sort().at(-1) ?? fromDate);
+  const inRange = (d) => (!fromDate || d >= fromDate) && (!to || month(d) <= to);
+  const shared = (lines) => lines.filter((l) => l.date && inRange(l.date));
 
-  const a = sumBy(previous.lines);
-  const b = sumBy(current.lines);
+  const a = sumBy(shared(previous.lines));
+  const b = sumBy(shared(current.lines));
   const prevSkus = new Set(previous.lines.map((l) => l.sku));
   const curSkus = new Set(current.lines.map((l) => l.sku));
   const newSkus = [...curSkus].filter((s) => !prevSkus.has(s));
@@ -670,14 +679,14 @@ export function compareWithPrevious(current, previous) {
   const changes = [];
   for (const k of new Set([...a.keys(), ...b.keys()])) {
     const [sku, m] = k.split('|');
-    if (!inWindow(m) || !prevSkus.has(sku) || !curSkus.has(sku)) continue;
+    if (!prevSkus.has(sku) || !curSkus.has(sku)) continue;
     const was = a.get(k) ?? 0;
     const now = b.get(k) ?? 0;
     const diff = round3(now - was);
     if (!diff || Math.abs(diff) < R.minAbsChange) continue;
     const pct = was ? Math.round((diff / was) * 100) : null;
     // De närmaste två månaderna räknas som nära i tiden
-    const level = changeLevel(pct, Boolean(from && m <= addMonths(from, 1)));
+    const level = changeLevel(pct, Boolean(near && m <= addMonths(near, 1)));
     if (level) changes.push({ sku, month: m, was, now, diff, pct, level });
   }
   changes.sort((x, y) => x.month.localeCompare(y.month) || Math.abs(y.diff) - Math.abs(x.diff));
@@ -688,8 +697,8 @@ export function compareWithPrevious(current, previous) {
     if (c && !l.flags.some((f) => f.startsWith('Månad'))) l.flags.push(`Månad ${c.diff > 0 ? '+' : ''}${c.diff}${c.pct !== null ? ` (${c.pct > 0 ? '+' : ''}${c.pct} %)` : ''}`);
   }
 
-  const totalWas = round3(previous.lines.reduce((n, l) => n + (inWindow(month(l.date)) ? l.quantity ?? 0 : 0), 0));
-  const totalNow = round3(current.lines.reduce((n, l) => n + (inWindow(month(l.date)) && (!prevTo || month(l.date) <= prevTo) ? l.quantity ?? 0 : 0), 0));
+  const totalWas = round3(shared(previous.lines).reduce((n, l) => n + (l.quantity ?? 0), 0));
+  const totalNow = round3(shared(current.lines).reduce((n, l) => n + (l.quantity ?? 0), 0));
   const warnings = [];
   for (const level of ['high', 'medium', 'low']) {
     const n = changes.filter((c) => c.level === level).length;

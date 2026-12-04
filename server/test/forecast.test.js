@@ -84,6 +84,23 @@ test('Jämförelse mot förra prognosen: ändring, ny och borttagen artikel', as
   assert.ok(v2.lines.some((l) => l.flags.includes('Ny artikel')));
 });
 
+test('Jämförelse: redan levererade månader och månader bortom horisonten räknas inte som noll', () => {
+  const line = (sku, date, quantity) => ({ sku, date, quantity, unit: 'ST', flags: [] });
+  // Förra planen har leveranser i november. Den nya är daterad i november men
+  // de raderna är redan levererade, så den börjar i december och slutar en vecka tidigare.
+  const previous = { forecastDate: '2026-10-10', fileName: 'Leveransplan.pdf', lines: [
+    line('A', '2026-11-04', 250), line('B', '2026-11-18', 116),
+    line('A', '2026-12-09', 100), line('B', '2027-01-13', 116), line('A', '2027-02-10', 100),
+  ] };
+  const current = { forecastDate: '2026-11-10', lines: [
+    line('A', '2026-12-09', 100), line('B', '2027-01-13', 116), line('A', '2027-02-03', 150),
+  ] };
+  const cmp = compareWithPrevious(current, previous);
+  assert.ok(!cmp.changes.some((c) => c.month === '2026-11'), 'november ska inte jämföras');
+  assert.deepEqual(cmp.changes.map((c) => [c.sku, c.month, c.was, c.now]), [['A', '2027-02', 100, 150]]);
+  assert.ok(cmp.warnings.some((w) => /total volym \+16 %/.test(w.message)));
+});
+
 test('Samma prognos i olika format ger samma fingeravtryck', async () => {
   const xml = `<?xml version="1.0"?><FORECAST401><Forecast ForecastDate="2026-11-18"><Head><Buyer BuyerCode="1"><Name>A</Name></Buyer><Rows>
     <Part PartNumber="X1"><PartDescription>Test</PartDescription><Unit>ST</Unit><Row><DeliveryDate>2027-01-04</DeliveryDate><Quantity>10</Quantity></Row></Part>
