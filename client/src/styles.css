@@ -459,3 +459,4 @@ tbody.open .sku-toggle .chev { transform: rotate(90deg); }
 .pager-nav .btn { min-height: 34px; }
 .pager-nav .btn:disabled { opacity: .45; cursor: default; }
 .pager-page { padding: 0 6px; white-space: nowrap; }
+.pager-top { margin: 0 0 12px; }

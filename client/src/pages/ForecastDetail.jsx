@@ -79,6 +79,30 @@ export default function ForecastDetail({ id, notify, refresh }) {
   if (!f) return <div className="card empty">Laddar…</div>;
 
   const cmp = f.totals?.comparison;
+  // Bläddrar man nederst rullar sidan upp till tabellens början.
+  const goPage = (n, pos) => {
+    setPage(n);
+    if (pos === 'bottom') requestAnimationFrame(() => document.getElementById('fc-lines')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  };
+  const pager = (pos) => groups.length > 0 && (
+    <div className={`pager pager-${pos}`}>
+      <label className="pager-size">Visa
+        <select value={perPage} onChange={(e) => setPerPage(Number(e.target.value))} aria-label={pos === 'top' ? 'Artiklar per sida' : 'Artiklar per sida (nederst)'}>
+          {[25, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
+        </select>
+        per sida
+      </label>
+      <span className="pager-info">{fmtNum((cur - 1) * perPage + 1)}–{fmtNum(Math.min(cur * perPage, groups.length))} av {fmtNum(groups.length)} artiklar</span>
+      <div className="pager-nav">
+        <button className="btn" onClick={() => goPage(1, pos)} disabled={cur === 1} aria-label="Första sidan">«</button>
+        <button className="btn" onClick={() => goPage(cur - 1, pos)} disabled={cur === 1}>‹ Föregående</button>
+        <span className="pager-page">Sida {cur} av {pages}</span>
+        <button className="btn" onClick={() => goPage(cur + 1, pos)} disabled={cur === pages}>Nästa ›</button>
+        <button className="btn" onClick={() => goPage(pages, pos)} disabled={cur === pages} aria-label="Sista sidan">»</button>
+      </div>
+    </div>
+  );
+
   async function setStatus(status) {
     try {
       setF({ ...(await api.updateForecast(f.id, { status })) });
@@ -174,7 +198,7 @@ export default function ForecastDetail({ id, notify, refresh }) {
         )}
 
         <div className="card">
-          <div className="card-head">
+          <div className="card-head" id="fc-lines">
             <h2>Prognosrader</h2>
             <span className="meta">{fmtNum(groups.length)} artiklar · {fmtNum(lines.length)} av {fmtNum(f.lines.length)} rader</span>
           </div>
@@ -192,6 +216,7 @@ export default function ForecastDetail({ id, notify, refresh }) {
               {allOpen ? 'Fäll ihop alla' : 'Fäll ut alla'}
             </button>
           </div>
+          {pager('top')}
           <div className="table-wrap">
             <table className="sku-groups">
               <thead><tr><th>Artikel</th><th>Benämning</th>{f.sites.length > 0 && <th>Mottagare</th>}<th>Leveransdatum</th><th className="num">Antal</th><th className="num">Föreg.</th><th>Enhet</th><th>Flaggor</th></tr></thead>
@@ -233,24 +258,7 @@ export default function ForecastDetail({ id, notify, refresh }) {
               })}
             </table>
           </div>
-          {groups.length > 0 && (
-            <div className="pager">
-              <label className="pager-size">Visa
-                <select value={perPage} onChange={(e) => setPerPage(Number(e.target.value))} aria-label="Artiklar per sida">
-                  {[25, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
-                </select>
-                per sida
-              </label>
-              <span className="pager-info">{fmtNum((cur - 1) * perPage + 1)}–{fmtNum(Math.min(cur * perPage, groups.length))} av {fmtNum(groups.length)} artiklar</span>
-              <div className="pager-nav">
-                <button className="btn" onClick={() => setPage(1)} disabled={cur === 1} aria-label="Första sidan">«</button>
-                <button className="btn" onClick={() => setPage(cur - 1)} disabled={cur === 1}>‹ Föregående</button>
-                <span className="pager-page">Sida {cur} av {pages}</span>
-                <button className="btn" onClick={() => setPage(cur + 1)} disabled={cur === pages}>Nästa ›</button>
-                <button className="btn" onClick={() => setPage(pages)} disabled={cur === pages} aria-label="Sista sidan">»</button>
-              </div>
-            </div>
-          )}
+          {pager('bottom')}
         </div>
       </div>
     </>
